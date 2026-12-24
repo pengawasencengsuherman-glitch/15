@@ -86,7 +86,10 @@ abstract class VaultDatabase : RoomDatabase() {
                     context.applicationContext,
                     VaultDatabase::class.java,
                     "zuhri_vault_v3.db"
-                ).build()
+                )
+                    .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
+                    // NOTE: Any future version bump MUST register an explicit addMigrations(...) to preserve user trade journals.
+                    .build()
                     .also { INSTANCE = it }
             }
         }

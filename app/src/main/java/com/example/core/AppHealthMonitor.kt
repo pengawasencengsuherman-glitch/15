@@ -32,6 +32,7 @@ object AppHealthMonitor {
     @Volatile
     private var storageDir: File? = null
     private val crashHandlerInstalled = AtomicBoolean(false)
+    private val ioLock = Any()
 
     private val lastHeartbeatMs = AtomicLong(0L)
     private val autoRestartCount = AtomicInteger(0)
@@ -104,9 +105,11 @@ object AppHealthMonitor {
     fun clearCrashLog() {
         lastCrashTimestampMs.set(0L)
         lastCrashSummary = ""
-        storageDir?.let { dir ->
-            runCatching { File(dir, CRASH_LOG_FILE).delete() }
-            runCatching { File(dir, "$CRASH_LOG_FILE.tmp").delete() }
+        synchronized(ioLock) {
+            storageDir?.let { dir ->
+                runCatching { File(dir, CRASH_LOG_FILE).delete() }
+                runCatching { File(dir, "$CRASH_LOG_FILE.tmp").delete() }
+            }
         }
         persistStateAsyncSafe()
     }
@@ -208,14 +211,16 @@ object AppHealthMonitor {
     }
 
     private fun atomicWriteText(target: File, text: String) {
-        runCatching {
-            val parent = target.parentFile ?: return
-            if (!parent.exists()) parent.mkdirs()
-            val tmp = File(parent, "${target.name}.tmp")
-            tmp.writeText(text, Charsets.UTF_8)
-            if (!tmp.renameTo(target)) {
-                target.writeText(text, Charsets.UTF_8)
-                tmp.delete()
+        synchronized(ioLock) {
+            runCatching {
+                val parent = target.parentFile ?: return
+                if (!parent.exists()) parent.mkdirs()
+                val tmp = File(parent, "${target.name}.tmp")
+                tmp.writeText(text, Charsets.UTF_8)
+                if (!tmp.renameTo(target)) {
+                    target.writeText(text, Charsets.UTF_8)
+                    tmp.delete()
+                }
             }
         }
     }

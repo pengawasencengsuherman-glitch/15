@@ -271,16 +271,62 @@ object BacktestEngine {
                 dailySwapUsdPerOz = dailySwapUsdPerOz
             )
         }
+        return runLegacyWithSplits(
+            candlesM15 = candlesM15,
+            candlesH1 = candlesH1,
+            spreadUsd = spreadUsd,
+            slippageUsd = slippageUsd,
+            commissionPerOzUsd = commissionPerOzUsd,
+            maxBarsToHold = maxBarsToHold,
+            enforceRolloverVeto = enforceRolloverVeto,
+            basisOffsetUsd = basisOffsetUsd,
+            minSlPct = minSlPct,
+            minConsensusEngines = minConsensusEngines,
+            includePulseV = includePulseV,
+            onlyPrimeSessions = onlyPrimeSessions,
+            disableBeEngines = disableBeEngines,
+            profileLabel = profileLabel,
+            blockNyOpenWhipsaw = blockNyOpenWhipsaw,
+            closeBeforeGap = closeBeforeGap,
+            skipHighVoteExhaustion = skipHighVoteExhaustion,
+            dailySwapUsdPerOz = 0.0
+        ).first
+    }
+
+    internal fun runLegacyWithSplits(
+        candlesM15: List<Candle>,
+        candlesH1: List<Candle>,
+        spreadUsd: Double = 0.25,
+        slippageUsd: Double = 0.20,
+        commissionPerOzUsd: Double = 0.07,
+        maxBarsToHold: Int = 24,
+        enforceRolloverVeto: Boolean = true,
+        basisOffsetUsd: Double = 0.0,
+        minSlPct: Double = 0.0,
+        minConsensusEngines: Int = 2,
+        includePulseV: Boolean = true,
+        onlyPrimeSessions: Boolean = false,
+        disableBeEngines: Set<String> = emptySet(),
+        profileLabel: String = "Standar",
+        blockNyOpenWhipsaw: Boolean = false,
+        closeBeforeGap: Boolean = true,
+        skipHighVoteExhaustion: Boolean = false,
+        dailySwapUsdPerOz: Double = 0.0
+    ): Triple<BacktestReport, Map<String, List<Double>>, Map<String, DirectionalSplit>> {
         val rawSortedM15 = candlesM15.sortedBy { it.timestampMs }.distinctBy { it.timestampMs }
         val safeBasisOffset = if (basisOffsetUsd.isFinite()) basisOffsetUsd else 0.0
         val applyBasis = abs(safeBasisOffset) in 0.05..150.0
         val sortedM15 = if (applyBasis) BasisCalibrator.applyOffset(rawSortedM15, safeBasisOffset) else rawSortedM15
         if (sortedM15.size < 65) {
-            return BacktestReport(
-                barsTested = sortedM15.size,
-                costDragPerTradeR = 0.0,
-                rows = emptyList(),
-                note = "Data historis M15 belum cukup (minimal 65 bar). Segarkan feed terlebih dahulu."
+            return Triple(
+                BacktestReport(
+                    barsTested = sortedM15.size,
+                    costDragPerTradeR = 0.0,
+                    rows = emptyList(),
+                    note = "Data historis M15 belum cukup (minimal 65 bar). Segarkan feed terlebih dahulu."
+                ),
+                emptyMap(),
+                emptyMap()
             )
         }
 
@@ -388,8 +434,8 @@ object BacktestEngine {
                 tp1: Double
             ) {
                 if (!passesSlFloor(entry, sl)) return
-                val raw = simulateTrade(dir, entry, sl, tp1, barSpreadUsd, barTotalCostUsd, futureBars, false, bar.timestampMs, closeBeforeGap)
-                val be = if (stats.name in disableBeEngines) raw else simulateTrade(dir, entry, sl, tp1, barSpreadUsd, barTotalCostUsd, futureBars, true, bar.timestampMs, closeBeforeGap)
+                val raw = simulateTrade(dir, entry, sl, tp1, barSpreadUsd, barTotalCostUsd, futureBars, false, bar.timestampMs, closeBeforeGap, dailySwapUsdPerOz)
+                val be = if (stats.name in disableBeEngines) raw else simulateTrade(dir, entry, sl, tp1, barSpreadUsd, barTotalCostUsd, futureBars, true, bar.timestampMs, closeBeforeGap, dailySwapUsdPerOz)
                 if (raw.exitReason == "GAP_EXIT") gapClosedCount++
                 val closeIdx = i + raw.barsHeld
                 val closeTs = sortedM15.getOrNull(closeIdx)?.timestampMs?.plus(M15_MS) ?: (m15CloseMs + raw.barsHeld * M15_MS)
@@ -398,7 +444,7 @@ object BacktestEngine {
                     i >= splitIdx -> "OOS"
                     else -> "STRADDLE"
                 }
-                stats.record(raw, be, closeIdx)
+                stats.record(raw, be, closeIdx, if (dir == ApexDirection.BUY) 1 else -1)
                 if (raw.costR > HIGH_COST_WARN_R) totalHighCostTrades++
                 avgCostDragSum += raw.costR
                 avgCostDragCount++
@@ -468,10 +514,10 @@ object BacktestEngine {
                     }
                     val coreGeom = MarketGuards.buildMedianTradeGeometry(coreDir == ApexDirection.BUY, bar.close, coreCands)
                     if (coreGeom != null && passesSlFloor(coreGeom.entryPrice, coreGeom.stopLoss)) {
-                        val cRaw = simulateTrade(coreDir, coreGeom.entryPrice, coreGeom.stopLoss, coreGeom.tp1Price, barSpreadUsd, barTotalCostUsd, futureBars, false, bar.timestampMs, closeBeforeGap)
+                        val cRaw = simulateTrade(coreDir, coreGeom.entryPrice, coreGeom.stopLoss, coreGeom.tp1Price, barSpreadUsd, barTotalCostUsd, futureBars, false, bar.timestampMs, closeBeforeGap, dailySwapUsdPerOz)
                         val cBe = if ("STRAT-X V1" in disableBeEngines && coreCands.size == 1 && sDir != null) cRaw
-                        else simulateTrade(coreDir, coreGeom.entryPrice, coreGeom.stopLoss, coreGeom.tp1Price, barSpreadUsd, barTotalCostUsd, futureBars, true, bar.timestampMs, closeBeforeGap)
-                        corePairStats.record(cRaw, cBe, i + cRaw.barsHeld)
+                        else simulateTrade(coreDir, coreGeom.entryPrice, coreGeom.stopLoss, coreGeom.tp1Price, barSpreadUsd, barTotalCostUsd, futureBars, true, bar.timestampMs, closeBeforeGap, dailySwapUsdPerOz)
+                        corePairStats.record(cRaw, cBe, i + cRaw.barsHeld, if (coreDir == ApexDirection.BUY) 1 else -1)
                     }
                 }
             }
@@ -510,19 +556,20 @@ object BacktestEngine {
                             candidates = agreeingCandidates
                         )
                         if (geom != null && passesSlFloor(geom.entryPrice, geom.stopLoss)) {
-                            val raw = simulateTrade(dir, geom.entryPrice, geom.stopLoss, geom.tp1Price, barSpreadUsd, barTotalCostUsd, futureBars, false, bar.timestampMs, closeBeforeGap)
-                            val be = simulateTrade(dir, geom.entryPrice, geom.stopLoss, geom.tp1Price, barSpreadUsd, barTotalCostUsd, futureBars, true, bar.timestampMs, closeBeforeGap)
+                            val raw = simulateTrade(dir, geom.entryPrice, geom.stopLoss, geom.tp1Price, barSpreadUsd, barTotalCostUsd, futureBars, false, bar.timestampMs, closeBeforeGap, dailySwapUsdPerOz)
+                            val be = simulateTrade(dir, geom.entryPrice, geom.stopLoss, geom.tp1Price, barSpreadUsd, barTotalCostUsd, futureBars, true, bar.timestampMs, closeBeforeGap, dailySwapUsdPerOz)
                             val closeIdx = i + raw.barsHeld
                             val closeTs = sortedM15.getOrNull(closeIdx)?.timestampMs?.plus(M15_MS) ?: (m15CloseMs + raw.barsHeld * M15_MS)
-                            consStats.record(raw, be, closeIdx)
+                            val dirInt = if (dir == ApexDirection.BUY) 1 else -1
+                            consStats.record(raw, be, closeIdx, dirInt)
                             // Strict boundary isolation: IS trades must close at or before splitIdx to avoid leakage into OOS.
                             val seg = when {
                                 closeIdx <= splitIdx -> {
-                                    isStats.record(raw, be, closeIdx)
+                                    isStats.record(raw, be, closeIdx, dirInt)
                                     "IS"
                                 }
                                 i >= splitIdx -> {
-                                    oosStats.record(raw, be, closeIdx)
+                                    oosStats.record(raw, be, closeIdx, dirInt)
                                     "OOS"
                                 }
                                 else -> "STRADDLE"
@@ -656,7 +703,7 @@ object BacktestEngine {
             "APEX-Q, STRAT-X, SPECTRA-Z, VORTEX-M, CHRONO-F & ENTROPY-K"
         }
 
-        return BacktestReport(
+        val report = BacktestReport(
             barsTested = barsTested,
             costDragPerTradeR = avgCostR,
             rows = rows,
@@ -692,8 +739,13 @@ object BacktestEngine {
             exhaustionSkippedBars = exhaustionSkippedBars,
             medianConsensusGeometry = true,
             corePairRow = coreRow,
-            corePairSummary = coreSummary
+            corePairSummary = coreSummary,
+            dailySwapUsdPerOz = dailySwapUsdPerOz
         )
+        val v1Accums = listOf(apexStats, stratStats, pulseStats, spectraStats, vortexStats, chronoStats, entropyStats, consStats)
+        val returnsByEngine = v1Accums.associate { it.name to it.rawReturnsList() }
+        val splitsByEngine = v1Accums.associate { it.name to it.toDirectionalSplit() }
+        return Triple(report, returnsByEngine, splitsByEngine)
     }
 
     private fun computeCostStress(trades: List<BacktestTradeRecord>, multiplier: Double): Pair<Double, Double> {
@@ -1054,27 +1106,39 @@ object BacktestEngine {
         futureBars: List<Candle>,
         enableBeAtOneR: Boolean,
         openBarTsMs: Long,
-        closeBeforeGap: Boolean
+        closeBeforeGap: Boolean,
+        dailySwapUsdPerOz: Double = 0.0
     ): SimOutcome {
         val slDist = abs(entry - sl).coerceAtLeast(0.5)
         val tpDist = abs(tp1 - entry).coerceAtLeast(0.5)
         val rewardR = tpDist / slDist
-        // Symmetric mid-basis cost model: full round-trip spread + slippage + commission deducted ONCE via costR for both BUY and SELL.
-        val costR = if (totalCostUsd.isFinite()) (totalCostUsd / slDist).coerceAtLeast(0.0) else 0.0
+        val dayMs = 86_400_000L
+        var lastUtcDay = openBarTsMs / dayMs
+        var daysCrossed = 0
+        val baseCostUsd = if (totalCostUsd.isFinite()) totalCostUsd.coerceAtLeast(0.0) else 0.0
+        val safeDailySwap = if (dailySwapUsdPerOz.isFinite()) dailySwapUsdPerOz.coerceAtLeast(0.0) else 0.0
+        fun effectiveCostR(): Double = (baseCostUsd + daysCrossed * safeDailySwap) / slDist
+
         var currentSl = sl
         var movedToBe = false
         var prevTsMs = openBarTsMs
 
         for (idx in futureBars.indices) {
             val b = futureBars[idx]
+            val curDay = b.timestampMs / dayMs
+            if (curDay > lastUtcDay) {
+                daysCrossed += (curDay - lastUtcDay).toInt()
+                lastUtcDay = curDay
+            }
             if (closeBeforeGap && idx > 0 && (b.timestampMs - prevTsMs) > GAP_EXIT_THRESHOLD_MS) {
                 val gapExitPrice = futureBars[idx - 1].close
                 val rawPnl = if (dir == ApexDirection.BUY) gapExitPrice - entry else entry - gapExitPrice
-                val exitR = (rawPnl / slDist) - costR
+                val cR = effectiveCostR()
+                val exitR = (rawPnl / slDist) - cR
                 return SimOutcome(
                     netR = exitR,
                     barsHeld = idx,
-                    costR = costR,
+                    costR = cR,
                     exitReason = "GAP_EXIT"
                 )
             }
@@ -1085,10 +1149,14 @@ object BacktestEngine {
             val hitSl = if (dir == ApexDirection.BUY) exitLow <= currentSl else exitHigh >= currentSl
             val hitTp = if (dir == ApexDirection.BUY) exitHigh >= tp1 else exitLow <= tp1
             if (hitSl) {
-                return if (movedToBe) SimOutcome(-costR, idx + 1, costR, "BE")
-                else SimOutcome(-(1.0 + costR), idx + 1, costR, "SL")
+                val cR = effectiveCostR()
+                return if (movedToBe) SimOutcome(-cR, idx + 1, cR, "BE")
+                else SimOutcome(-(1.0 + cR), idx + 1, cR, "SL")
             }
-            if (hitTp) return SimOutcome(rewardR - costR, idx + 1, costR, "TP1")
+            if (hitTp) {
+                val cR = effectiveCostR()
+                return SimOutcome(rewardR - cR, idx + 1, cR, "TP1")
+            }
             if (enableBeAtOneR && !movedToBe) {
                 val oneRPrice = if (dir == ApexDirection.BUY) entry + slDist else entry - slDist
                 val hitOneR = if (dir == ApexDirection.BUY) exitHigh >= oneRPrice else exitLow <= oneRPrice
@@ -1100,11 +1168,12 @@ object BacktestEngine {
         }
         val lastExit = futureBars.last().close
         val rawPnl = if (dir == ApexDirection.BUY) lastExit - entry else entry - lastExit
-        val exitR = (rawPnl / slDist) - costR
+        val cR = effectiveCostR()
+        val exitR = (rawPnl / slDist) - cR
         return SimOutcome(
             netR = exitR,
             barsHeld = futureBars.size,
-            costR = costR,
+            costR = cR,
             exitReason = "TIME_STOP"
         )
     }
@@ -1131,13 +1200,30 @@ object BacktestEngine {
         private var currentLossStreak = 0
         private var maxLossStreak = 0
         private var highCostTrades = 0
+        private var buyTrades = 0
+        private var buyNetR = 0.0
+        private var buyGrossWin = 0.0
+        private var buyGrossLoss = 0.0
+        private var sellTrades = 0
+        private var sellNetR = 0.0
+        private var sellGrossWin = 0.0
+        private var sellGrossLoss = 0.0
         private val winRs = ArrayList<Double>()
         private val allRawRs = ArrayList<Double>()
         private val allBeRs = ArrayList<Double>()
 
-        fun record(raw: SimOutcome, be: SimOutcome, closeIdx: Int) {
+        fun record(raw: SimOutcome, be: SimOutcome, closeIdx: Int, dirInt: Int = 1) {
             trades++
             busyUntilIdx = closeIdx
+            if (dirInt >= 0) {
+                buyTrades++
+                buyNetR += raw.netR
+                if (raw.netR > 0.0) buyGrossWin += raw.netR else buyGrossLoss += abs(raw.netR)
+            } else {
+                sellTrades++
+                sellNetR += raw.netR
+                if (raw.netR > 0.0) sellGrossWin += raw.netR else sellGrossLoss += abs(raw.netR)
+            }
             if (raw.costR > HIGH_COST_WARN_R) highCostTrades++
             if (raw.exitReason == "TIME_STOP") timeStops++
             if (raw.exitReason == "TP1") tp1Wins++
@@ -1170,6 +1256,22 @@ object BacktestEngine {
             if (beEquityR > bePeakR) bePeakR = beEquityR
             val beDd = bePeakR - beEquityR
             if (beDd > beMaxDdR) beMaxDdR = beDd
+        }
+
+        fun rawReturnsList(): List<Double> = allRawRs.toList()
+
+        fun toDirectionalSplit(): DirectionalSplit {
+            val buyPf = when {
+                buyGrossLoss > 1e-6 -> buyGrossWin / buyGrossLoss
+                buyGrossWin > 0.0 -> 9.99
+                else -> 0.0
+            }
+            val sellPf = when {
+                sellGrossLoss > 1e-6 -> sellGrossWin / sellGrossLoss
+                sellGrossWin > 0.0 -> 9.99
+                else -> 0.0
+            }
+            return DirectionalSplit(buyTrades, buyNetR, buyPf, sellTrades, sellNetR, sellPf)
         }
 
         fun toRow(): BacktestRow {

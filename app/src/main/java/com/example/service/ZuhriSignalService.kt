@@ -170,6 +170,8 @@ class ZuhriSignalService : Service() {
             isManuallyStopped = true
             AppHealthMonitor.setServiceEnabledMirror(false)
             cancelWatchdogAlarm(applicationContext)
+            app.repository.stopEngineLoop()
+            app.notifier.shutdown()
             unregisterNetworkCallback()
             releaseWakeLock()
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -180,6 +182,8 @@ class ZuhriSignalService : Service() {
         if (!AppHealthMonitor.isServiceEnabledMirror() && intent?.action != ACTION_START) {
             isManuallyStopped = true
             cancelWatchdogAlarm(applicationContext)
+            app.repository.stopEngineLoop()
+            app.notifier.shutdown()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -225,26 +229,32 @@ class ZuhriSignalService : Service() {
 
     override fun onTimeout(startId: Int, fgsType: Int) {
         // Defensive fallback if an OEM enforces a foreground service timeout
+        val app = application as? ZuhriApp
+        app?.repository?.stopEngineLoop()
         releaseWakeLock()
         unregisterNetworkCallback()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf(startId)
         if (!isManuallyStopped && AppHealthMonitor.isServiceEnabledMirror()) {
             scheduleWatchdogRestart(delayMs = HEARTBEAT_INTERVAL_MS)
-            val app = application as? ZuhriApp
             app?.notifier?.notifyTradeMilestone(
                 "Service Latar Belakang Dijeda Sistem",
                 "Sistem Android menjeda service 24/5. Ketuk notifikasi ini untuk melanjutkan pemantauan penuh."
             )
         }
+        app?.notifier?.shutdown()
     }
 
     override fun onDestroy() {
+        val app = application as? ZuhriApp
         unregisterNetworkCallback()
         releaseWakeLock()
-        if (!isManuallyStopped && AppHealthMonitor.isServiceEnabledMirror()) {
+        if (isManuallyStopped || !AppHealthMonitor.isServiceEnabledMirror()) {
+            app?.repository?.stopEngineLoop()
+        } else {
             scheduleWatchdogRestart(delayMs = 10_000L)
         }
+        app?.notifier?.shutdown()
         super.onDestroy()
     }
 

@@ -252,6 +252,9 @@ object AcademicQuantEngines {
 
             NAME_SESSDRIFT -> {
                 val ts = c.bars[i].timestampMs
+                if (MarketSessionClock.isWeekendClosed(ts)) {
+                    return 0 to "Pasar Akhir Pekan Tutup"
+                }
                 if (MarketSessionClock.isNyRolloverBlackout(ts)) {
                     return 0 to "Veto NY Rollover (17-18 ET)"
                 }
@@ -853,47 +856,22 @@ object AllEnginesRecap {
             dailySwapUsdPerOz = dailySwapUsdPerOz
         )
 
-        // 3. Legacy V1 (7 engines) — run on M15 when available
-        val v1Report = if (candlesM15.size >= 65) {
-            BacktestEngine.run(
+        // 3. Legacy V1 (7 engines) — run on M15 with exact untruncated splits & swap parity
+        val v1Triple = if (candlesM15.size >= 65) {
+            BacktestEngine.runLegacyWithSplits(
                 candlesM15 = candlesM15,
                 candlesH1 = candlesH1,
                 spreadUsd = spreadUsd,
                 slippageUsd = slippageUsd,
                 commissionPerOzUsd = commissionPerOzUsd,
                 basisOffsetUsd = basisOffsetUsd,
-                useOrthogonalV2 = false,
-                useAcademicV3 = false,
-                useAllEnginesRecap = false,
-                useTop5Proven = false,
                 dailySwapUsdPerOz = dailySwapUsdPerOz
             )
         } else null
-
-        val v1Rets = HashMap<String, MutableList<Double>>()
-        val v1Splits = HashMap<String, DirectionalSplit>()
+        val v1Report = v1Triple?.first
+        val v1Rets = v1Triple?.second.orEmpty()
+        val v1Splits = v1Triple?.third.orEmpty()
         val v1RowMap = v1Report?.rows?.associateBy { it.engineName } ?: emptyMap()
-        if (v1Report != null) {
-            val grouped = v1Report.trades.filter { it.engineName in V1_ENGINE_NAMES }.groupBy { it.engineName }
-            for (name in V1_ENGINE_NAMES) {
-                val ts = grouped[name].orEmpty()
-                v1Rets[name] = ts.map { it.rawNetR }.toMutableList()
-                val buys = ts.filter { it.direction == "BUY" }
-                val sells = ts.filter { it.direction == "SELL" }
-                val bgw = buys.filter { it.rawNetR > 0 }.sumOf { it.rawNetR }
-                val bgl = buys.filter { it.rawNetR <= 0 }.sumOf { abs(it.rawNetR) }
-                val sgw = sells.filter { it.rawNetR > 0 }.sumOf { it.rawNetR }
-                val sgl = sells.filter { it.rawNetR <= 0 }.sumOf { abs(it.rawNetR) }
-                v1Splits[name] = DirectionalSplit(
-                    buyTrades = buys.size,
-                    buyNetR = buys.sumOf { it.rawNetR },
-                    buyPf = if (bgl > 0) bgw / bgl else if (bgw > 0) 99.9 else 0.0,
-                    sellTrades = sells.size,
-                    sellNetR = sells.sumOf { it.rawNetR },
-                    sellPf = if (sgl > 0) sgw / sgl else if (sgw > 0) 99.9 else 0.0
-                )
-            }
-        }
 
         // Cross-sectional Sharpe variance across all 17 engines
         val sharpes = ArrayList<Double>(17)
@@ -1016,8 +994,8 @@ object AllEnginesRecap {
             summary = summary,
             inSampleRow = v3Report.inSampleRow ?: v2Report.inSampleRow,
             outOfSampleRow = v3Report.outOfSampleRow ?: v2Report.outOfSampleRow,
-            gapClosedCount = v3Report.gapClosedCount + v2Report.gapClosedCount,
-            highCostTrades = v3Report.highCostTrades + v2Report.highCostTrades,
+            gapClosedCount = v3Report.gapClosedCount + v2Report.gapClosedCount + (v1Report?.gapClosedCount ?: 0),
+            highCostTrades = v3Report.highCostTrades + v2Report.highCostTrades + (v1Report?.highCostTrades ?: 0),
             basisOffsetUsd = basisOffsetUsd,
             oosGatePassed = v3Report.oosGatePassed || v2Report.oosGatePassed
         )
@@ -1030,7 +1008,7 @@ object AllEnginesRecap {
             rows = recap.rows,
             note = String.format(
                 Locale.US,
-                "Leaderboard 17 mesin apples-to-apples (%s · %s · biaya $%.2f/oz · swap $%.2f/hr · varSR=%.4f).",
+                "Leaderboard 17 mesin (V2/V3 %s · V1 M15 bila ≥65 bar · %s · biaya $%.2f/oz · swap $%.2f/hr · varSR=%.4f).",
                 recap.evaluatedLabel, recap.exitModeLabel, totalCostUsd, recap.dailySwapUsdPerOz, recap.crossSectionalVarSr
             ),
             walkForwardSummary = recap.summary,
