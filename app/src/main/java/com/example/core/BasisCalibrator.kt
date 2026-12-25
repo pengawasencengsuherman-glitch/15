@@ -177,7 +177,25 @@ object BasisCalibrator {
             )
         }
 
+        val consensusGeometry = if (main == null && conf.direction != null) {
+            val wantDir = if (conf.direction == SignalDirection.BUY) ApexDirection.BUY else ApexDirection.SELL
+            val candidates = ArrayList<Triple<Double, Double, Double>>(8)
+            if (apex?.isActionable == true && apex.direction == wantDir) candidates.add(Triple(apex.entryPrice, apex.stopLoss, apex.tp1Price))
+            if (strat?.isActionable == true && strat.direction == wantDir) candidates.add(Triple(strat.entryPrice, strat.stopLoss, strat.tp1Price))
+            if (pulse?.isActionable == true && pulse.direction == wantDir) candidates.add(Triple(pulse.entryPrice, pulse.stopLoss, pulse.tp1Price))
+            if (spectra?.isActionable == true && spectra.direction == wantDir) candidates.add(Triple(spectra.entryPrice, spectra.stopLoss, spectra.tp1Price))
+            if (vortex?.isActionable == true && vortex.direction == wantDir) candidates.add(Triple(vortex.entryPrice, vortex.stopLoss, vortex.tp1Price))
+            if (chrono?.isActionable == true && chrono.direction == wantDir) candidates.add(Triple(chrono.entryPrice, chrono.stopLoss, chrono.tp1Price))
+            if (relVal?.isActionable == true && relVal.direction == wantDir) candidates.add(Triple(relVal.entryPrice, relVal.stopLoss, relVal.tp1Price))
+            if (entropy?.isActionable == true && entropy.direction == wantDir) candidates.add(Triple(entropy.entryPrice, entropy.stopLoss, entropy.tp1Price))
+            if (candidates.isNotEmpty()) {
+                val anchor = snapshot.quote?.mid ?: candidates.first().first
+                MarketGuards.buildMedianTradeGeometry(conf.direction == SignalDirection.BUY, anchor, candidates)
+            } else null
+        } else null
+
         val refEntry = main?.entryPrice
+            ?: consensusGeometry?.entryPrice
             ?: apex?.takeIf { it.isActionable }?.entryPrice
             ?: strat?.takeIf { it.isActionable }?.entryPrice
             ?: pulse?.takeIf { it.isActionable }?.entryPrice
@@ -187,6 +205,7 @@ object BasisCalibrator {
             ?: relVal?.takeIf { it.isActionable }?.entryPrice
             ?: entropy?.takeIf { it.isActionable }?.entryPrice
         val refSl = main?.stopLoss
+            ?: consensusGeometry?.stopLoss
             ?: apex?.takeIf { it.isActionable }?.stopLoss
             ?: strat?.takeIf { it.isActionable }?.stopLoss
             ?: pulse?.takeIf { it.isActionable }?.stopLoss
@@ -196,6 +215,7 @@ object BasisCalibrator {
             ?: relVal?.takeIf { it.isActionable }?.stopLoss
             ?: entropy?.takeIf { it.isActionable }?.stopLoss
         val refTp = main?.tp1Price
+            ?: consensusGeometry?.tp1Price
             ?: apex?.takeIf { it.isActionable }?.tp1Price
             ?: strat?.takeIf { it.isActionable }?.tp1Price
             ?: pulse?.takeIf { it.isActionable }?.tp1Price
@@ -205,6 +225,7 @@ object BasisCalibrator {
             ?: relVal?.takeIf { it.isActionable }?.tp1Price
             ?: entropy?.takeIf { it.isActionable }?.tp1Price
         val refRr = main?.netRr
+            ?: consensusGeometry?.takeIf { it.slDistance > 0.0 }?.let { it.tp1Distance / it.slDistance }
             ?: apex?.takeIf { it.isActionable }?.netRr
             ?: strat?.takeIf { it.isActionable }?.netRr
             ?: pulse?.takeIf { it.isActionable }?.netRr
@@ -217,7 +238,7 @@ object BasisCalibrator {
         val zoneTxt = snapshot.pullbackZone?.label
 
         return when {
-            conf.isDecaConfluence && conf.direction != null -> SimpleSignalCardState(
+            conf.isDecaConfluence && conf.direction != null && refEntry != null -> SimpleSignalCardState(
                 verdict = if (conf.direction == SignalDirection.BUY) SimpleActionVerdict.DECA_BUY else SimpleActionVerdict.DECA_SELL,
                 oneLineReason = "$safetyWarning${conf.summary}",
                 entryPrice = refEntry,
@@ -228,7 +249,7 @@ object BasisCalibrator {
                 zoneText = zoneTxt,
                 checklistSummary = checkLine
             )
-            conf.isNonaConfluence && conf.direction != null -> SimpleSignalCardState(
+            conf.isNonaConfluence && conf.direction != null && refEntry != null -> SimpleSignalCardState(
                 verdict = if (conf.direction == SignalDirection.BUY) SimpleActionVerdict.NONA_BUY else SimpleActionVerdict.NONA_SELL,
                 oneLineReason = "$safetyWarning${conf.summary}",
                 entryPrice = refEntry,
@@ -239,7 +260,7 @@ object BasisCalibrator {
                 zoneText = zoneTxt,
                 checklistSummary = checkLine
             )
-            conf.isOctaConfluence && conf.direction != null -> SimpleSignalCardState(
+            conf.isOctaConfluence && conf.direction != null && refEntry != null -> SimpleSignalCardState(
                 verdict = if (conf.direction == SignalDirection.BUY) SimpleActionVerdict.OCTA_BUY else SimpleActionVerdict.OCTA_SELL,
                 oneLineReason = "$safetyWarning${conf.summary}",
                 entryPrice = refEntry,
@@ -250,7 +271,7 @@ object BasisCalibrator {
                 zoneText = zoneTxt,
                 checklistSummary = checkLine
             )
-            conf.isHeptaConfluence && conf.direction != null -> SimpleSignalCardState(
+            conf.isHeptaConfluence && conf.direction != null && refEntry != null -> SimpleSignalCardState(
                 verdict = if (conf.direction == SignalDirection.BUY) SimpleActionVerdict.HEPTA_BUY else SimpleActionVerdict.HEPTA_SELL,
                 oneLineReason = "$safetyWarning${conf.summary}",
                 entryPrice = refEntry,
@@ -261,7 +282,7 @@ object BasisCalibrator {
                 zoneText = zoneTxt,
                 checklistSummary = checkLine
             )
-            conf.isHexaConfluence && conf.direction != null -> SimpleSignalCardState(
+            conf.isHexaConfluence && conf.direction != null && refEntry != null -> SimpleSignalCardState(
                 verdict = if (conf.direction == SignalDirection.BUY) SimpleActionVerdict.HEXA_BUY else SimpleActionVerdict.HEXA_SELL,
                 oneLineReason = "$safetyWarning${conf.summary}",
                 entryPrice = refEntry,
@@ -272,7 +293,7 @@ object BasisCalibrator {
                 zoneText = zoneTxt,
                 checklistSummary = checkLine
             )
-            conf.isPentaConfluence && conf.direction != null -> SimpleSignalCardState(
+            conf.isPentaConfluence && conf.direction != null && refEntry != null -> SimpleSignalCardState(
                 verdict = if (conf.direction == SignalDirection.BUY) SimpleActionVerdict.PENTA_BUY else SimpleActionVerdict.PENTA_SELL,
                 oneLineReason = "$safetyWarning${conf.summary}",
                 entryPrice = refEntry,
@@ -283,7 +304,7 @@ object BasisCalibrator {
                 zoneText = zoneTxt,
                 checklistSummary = checkLine
             )
-            conf.isQuadConfluence && conf.direction != null -> SimpleSignalCardState(
+            conf.isQuadConfluence && conf.direction != null && refEntry != null -> SimpleSignalCardState(
                 verdict = if (conf.direction == SignalDirection.BUY) SimpleActionVerdict.QUAD_BUY else SimpleActionVerdict.QUAD_SELL,
                 oneLineReason = "$safetyWarning${conf.summary}",
                 entryPrice = refEntry,
@@ -294,7 +315,7 @@ object BasisCalibrator {
                 zoneText = zoneTxt,
                 checklistSummary = checkLine
             )
-            conf.isTripleConfluence && conf.direction != null -> SimpleSignalCardState(
+            conf.isTripleConfluence && conf.direction != null && refEntry != null -> SimpleSignalCardState(
                 verdict = if (conf.direction == SignalDirection.BUY) SimpleActionVerdict.TRIPLE_BUY else SimpleActionVerdict.TRIPLE_SELL,
                 oneLineReason = "$safetyWarning${conf.summary}",
                 entryPrice = refEntry,

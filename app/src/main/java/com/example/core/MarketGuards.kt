@@ -226,6 +226,8 @@ object MarketGuards {
                 GlobalSafetyCheck(false, "Data spread tidak valid — alert ditahan.")
             atrM5 > 0.25 && (spreadPrice / atrM5) > 0.22 ->
                 GlobalSafetyCheck(false, String.format(Locale.US, "Spread melebar (%.0f%% ATR_M5) — alert ditahan.", (spreadPrice / atrM5) * 100.0))
+            atrM5 <= 0.25 && spreadPrice > 1.50 ->
+                GlobalSafetyCheck(false, String.format(Locale.US, "Spread ekstrem ($%.2f) saat pasar datar/ATR rendah — alert ditahan.", spreadPrice))
             inNyWhipsaw ->
                 GlobalSafetyCheck(false, "Guard Whipsaw NY Open (07:00–11:00 ET) aktif — alert ditahan saat sapuan macro/COMEX.")
             onlyPrimeSessions && session != MarketSession.LONDON_KILLZONE && session != MarketSession.NY_LATE_DRAIN ->

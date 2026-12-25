@@ -1512,19 +1512,7 @@ class ZuhriRepository(
                 val hitOneR = slDist >= 0.5 && if (isBuy) exitPrice >= oneRPrice else exitPrice <= oneRPrice
                 val hitTp1 = if (isBuy) exitPrice >= activeSig.tp1Price else exitPrice <= activeSig.tp1Price
                 val hitSl = if (isBuy) exitPrice <= effectiveSl else exitPrice >= effectiveSl
-                if (hitTp1 && activeSig.idempotencyKey != lastMilestoneTp1Key) {
-                    lastMilestoneTp1Key = activeSig.idempotencyKey
-                    runtimeDirty = true
-                    val msg = String.format(Locale.US, "TP1 %.2f tersentuh (exit %.2f)! Ambil 50%% profit & geser SL ke BE.", activeSig.tp1Price + config.brokerPriceOffsetUsd, exitPrice + config.brokerPriceOffsetUsd)
-                    logAudit("SIGNAL", "TP1 TERCAPAI · ${activeSig.direction.label}", msg)
-                    if (config.notifyOnSignal) notifier.notifyTradeMilestone("TP1 Tercapai · Geser SL ke BE", msg)
-                    if (config.voiceAlertOnConfluence && !isQuietNow) {
-                        notifier.speakTradeMilestone(
-                            "Target TP1 tercapai. Ambil sebagian profit dan geser stop loss ke titik modal.",
-                            "Take profit one reached. Move stop loss to breakeven."
-                        )
-                    }
-                } else if (hitSl && activeSig.idempotencyKey != lastMilestoneSlKey) {
+                if (hitSl && activeSig.idempotencyKey != lastMilestoneSlKey) {
                     lastMilestoneSlKey = activeSig.idempotencyKey
                     runtimeDirty = true
                     val slTitle = if (isBeArmed) "Area BE Tersentuh" else "Area Stop Loss Tersentuh"
@@ -1535,6 +1523,18 @@ class ZuhriRepository(
                         notifier.speakTradeMilestone(
                             if (isBeArmed) "Harga kembali ke titik modal breakeven." else "Peringatan. Harga menyentuh area stop loss.",
                             if (isBeArmed) "Price returned to breakeven." else "Warning. Price touched stop loss zone."
+                        )
+                    }
+                } else if (hitTp1 && activeSig.idempotencyKey != lastMilestoneTp1Key) {
+                    lastMilestoneTp1Key = activeSig.idempotencyKey
+                    runtimeDirty = true
+                    val msg = String.format(Locale.US, "TP1 %.2f tersentuh (exit %.2f)! Ambil 50%% profit & geser SL ke BE.", activeSig.tp1Price + config.brokerPriceOffsetUsd, exitPrice + config.brokerPriceOffsetUsd)
+                    logAudit("SIGNAL", "TP1 TERCAPAI · ${activeSig.direction.label}", msg)
+                    if (config.notifyOnSignal) notifier.notifyTradeMilestone("TP1 Tercapai · Geser SL ke BE", msg)
+                    if (config.voiceAlertOnConfluence && !isQuietNow) {
+                        notifier.speakTradeMilestone(
+                            "Target TP1 tercapai. Ambil sebagian profit dan geser stop loss ke titik modal.",
+                            "Take profit one reached. Move stop loss to breakeven."
                         )
                     }
                 } else if (hitOneR && activeSig.idempotencyKey != lastMilestoneBeKey && activeSig.idempotencyKey != lastMilestoneTp1Key) {

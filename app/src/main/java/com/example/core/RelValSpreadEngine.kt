@@ -239,11 +239,11 @@ object RelValSpreadEngine {
             if (common.size >= 12) {
                 val firstB = common[max(0, common.size - 16)]
                 val lastB = common.last()
-                val x0 = xMap[firstB]!!.close
-                val x1 = xMap[lastB]!!.close
-                val d0 = dMap[firstB]!!.close
-                val d1 = dMap[lastB]!!.close
-                if (x0 > 0.0 && d0 > 0.0) {
+                val x0 = xMap[firstB]?.close
+                val x1 = xMap[lastB]?.close
+                val d0 = dMap[firstB]?.close
+                val d1 = dMap[lastB]?.close
+                if (x0 != null && x1 != null && d0 != null && d1 != null && x0 > 0.0 && d0 > 0.0) {
                     val xRet = ((x1 - x0) / x0) * 100.0
                     val dRet = ((d1 - d0) / d0) * 100.0
                     val alpha = xRet - (DXY_BETA * dRet)

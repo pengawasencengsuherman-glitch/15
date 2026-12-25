@@ -142,7 +142,7 @@ object SignalAutoResolver {
 
         // 3. Time-stop expiration check (net of spread/slippage/commission cost)
         val timeStopMs = signal.playbook.timeStopBars.coerceAtLeast(4) * M15_BAR_MS
-        if (nowMs >= signal.timestampMs + timeStopMs) {
+        if (!MarketSessionClock.isWeekendClosed(nowMs) && nowMs >= signal.timestampMs + timeStopMs) {
             val exitRef = if (quote != null && isQuoteFresh) {
                 if (isBuy) quote.bid else quote.ask
             } else {

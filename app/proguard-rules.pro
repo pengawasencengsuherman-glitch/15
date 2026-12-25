@@ -28,3 +28,25 @@
 
 # Preserve Kotlin Metadata for Compose/Room/coroutines compatibility
 -keep class kotlin.Metadata { *; }
+
+# Preserve generic signatures and annotations for Firestore reflection & @DocumentId/@ServerTimestamp/@IgnoreExtraProperties
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+
+# Firestore data models deserialized reflectively via DocumentSnapshot.toObject()
+-keep class com.example.data.cloud.** { *; }
+-keepclassmembers class com.example.data.cloud.** {
+    public <init>();
+    public <init>(...);
+    <fields>;
+    <methods>;
+}
+
+# Preserve Firebase/Credential Manager helpers & callbacks
+-keep class com.example.firebase.** { *; }
+
+# Suppress harmless optional-dependency warnings in Firebase, Credential Manager, and Google ID
+-dontwarn com.google.firebase.**
+-dontwarn androidx.credentials.**
+-dontwarn com.google.android.libraries.identity.googleid.**
+-dontwarn com.google.android.gms.**
+
