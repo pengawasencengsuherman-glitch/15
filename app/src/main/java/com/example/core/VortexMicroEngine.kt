@@ -410,9 +410,26 @@ object VortexMicroEngine {
             }
         }
 
-        val nearDist = atr * 0.9
-        val bullActive = bullValid && price >= bullObMid - atr * 0.35 && (price - bullObMid) <= nearDist * 2.2
-        val bearActive = bearValid && price <= bearObMid + atr * 0.35 && (bearObMid - price) <= nearDist * 2.2
+        val retestStart = max(0, candles.size - 4)
+        var bullTouchedRecently = false
+        var bearTouchedRecently = false
+        for (k in retestStart until candles.size) {
+            val ck = candles[k]
+            if (bullValid && k > bullObIdx && ck.low <= bullObMid + atr * 0.45 && ck.close >= bullObLow - atr * 0.15) {
+                bullTouchedRecently = true
+            }
+            if (bearValid && k > bearObIdx && ck.high >= bearObMid - atr * 0.45 && ck.close <= bearObHigh + atr * 0.15) {
+                bearTouchedRecently = true
+            }
+        }
+        val bullActive = bullValid && (
+            (price >= bullObMid - atr * 0.35 && (price - bullObMid) <= atr * 1.15) ||
+                (bullTouchedRecently && price >= bullObLow && (price - bullObMid) <= atr * 1.45)
+            )
+        val bearActive = bearValid && (
+            (price <= bearObMid + atr * 0.35 && (bearObMid - price) <= atr * 1.15) ||
+                (bearTouchedRecently && price <= bearObHigh && (bearObMid - price) <= atr * 1.45)
+            )
 
         return when {
             bullActive && (!bearActive || abs(price - bullObMid) <= abs(price - bearObMid)) ->
@@ -441,11 +458,20 @@ object VortexMicroEngine {
         val recentBins = DoubleArray(VP_BINS)
         val allBins = DoubleArray(VP_BINS)
         val half = slice.size / 2
+        // Match computeMfi14: use real volume ONLY when every bar in the slice has volume > 0
+        // so real futures volume is never mixed with candle-range proxies in the same histogram.
+        var allHaveVolume = true
+        for (c in slice) {
+            if (c.volume <= 0.0) {
+                allHaveVolume = false
+                break
+            }
+        }
 
         for (i in slice.indices) {
             val c = slice[i]
             val typ = (c.high + c.low + c.close) / 3.0
-            val vol = if (c.volume > 0.0) c.volume else max(c.high - c.low, 0.25)
+            val vol = if (allHaveVolume) c.volume else max(c.high - c.low, 0.25)
             val idx = ((typ - minP) / binSize).toInt().coerceIn(0, VP_BINS - 1)
             allBins[idx] += vol
             if (i < half) priorBins[idx] += vol else recentBins[idx] += vol

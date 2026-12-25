@@ -289,7 +289,7 @@ object BacktestEngine {
             blockNyOpenWhipsaw = blockNyOpenWhipsaw,
             closeBeforeGap = closeBeforeGap,
             skipHighVoteExhaustion = skipHighVoteExhaustion,
-            dailySwapUsdPerOz = 0.0
+            dailySwapUsdPerOz = dailySwapUsdPerOz
         ).first
     }
 
@@ -1146,6 +1146,13 @@ object BacktestEngine {
 
             val exitHigh = b.high
             val exitLow = b.low
+            val gappedPastSl = if (dir == ApexDirection.BUY) b.open < currentSl else b.open > currentSl
+            if (gappedPastSl) {
+                val cR = effectiveCostR()
+                val gapPnl = if (dir == ApexDirection.BUY) b.open - entry else entry - b.open
+                val exitR = (gapPnl / slDist) - cR
+                return SimOutcome(exitR, idx + 1, cR, if (movedToBe) "BE_GAP" else "SL_GAP")
+            }
             val hitSl = if (dir == ApexDirection.BUY) exitLow <= currentSl else exitHigh >= currentSl
             val hitTp = if (dir == ApexDirection.BUY) exitHigh >= tp1 else exitLow <= tp1
             if (hitSl) {
@@ -1227,7 +1234,7 @@ object BacktestEngine {
             if (raw.costR > HIGH_COST_WARN_R) highCostTrades++
             if (raw.exitReason == "TIME_STOP") timeStops++
             if (raw.exitReason == "TP1") tp1Wins++
-            if (be.exitReason == "BE") breakevens++
+            if (be.exitReason == "BE" || be.exitReason == "BE_GAP") breakevens++
             allRawRs.add(raw.netR)
             allBeRs.add(be.netR)
             if (raw.netR > 0.0) {

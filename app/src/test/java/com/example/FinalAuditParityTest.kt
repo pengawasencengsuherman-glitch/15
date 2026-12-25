@@ -3,7 +3,9 @@ package com.example
 import com.example.core.AdaptiveWeightTracker
 import com.example.core.ApexDirection
 import com.example.core.ApexQuantSignal
+import com.example.core.BacktestEngine
 import com.example.core.BasisCalibrator
+import com.example.core.Candle
 import com.example.core.DualEngineConfluence
 import com.example.core.EngineSnapshot
 import com.example.core.FeedSource
@@ -23,6 +25,7 @@ import com.example.core.StratStructSignal
 import com.example.core.StressTier
 import com.example.core.SystemState
 import com.example.core.TradingSignal
+import com.example.core.VortexMicroEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -162,5 +165,62 @@ class FinalAuditParityTest {
             stressTier = StressTier.NORMAL
         )
         assertTrue(allowed.isSafeForConfluenceAlert)
+    }
+
+    @Test
+    fun backtestEngine_runForwardsSwapCostInLegacyV1Mode() {
+        val baseTs = 1_766_400_000_000L
+        val m15 = (0 until 450).map { i ->
+            val drift = kotlin.math.sin(i / 10.0) * 18.0 + (i * 0.08)
+            val o = 3600.0 + drift
+            val c = o + kotlin.math.cos(i / 5.0) * 3.5
+            Candle(
+                timestampMs = baseTs + i * 15L * 60_000L,
+                open = o,
+                high = maxOf(o, c) + 2.5,
+                low = minOf(o, c) - 2.5,
+                close = c,
+                volume = 120.0
+            )
+        }
+        val h1 = (0 until 150).map { i ->
+            val drift = kotlin.math.sin(i / 3.0) * 18.0 + (i * 0.3)
+            val o = 3600.0 + drift
+            val c = o + kotlin.math.cos(i / 2.0) * 6.0
+            Candle(
+                timestampMs = baseTs + i * 60L * 60_000L,
+                open = o,
+                high = maxOf(o, c) + 4.5,
+                low = minOf(o, c) - 4.5,
+                close = c,
+                volume = 480.0
+            )
+        }
+        val free = BacktestEngine.run(m15, h1, dailySwapUsdPerOz = 0.0, useOrthogonalV2 = false, useAcademicV3 = false)
+        val swapped = BacktestEngine.run(m15, h1, dailySwapUsdPerOz = 0.50, useOrthogonalV2 = false, useAcademicV3 = false)
+        val freeNet = free.rows.sumOf { it.totalNetR }
+        val swapNet = swapped.rows.sumOf { it.totalNetR }
+        assertTrue("Expected Legacy V1 trades > 0", free.trades.isNotEmpty())
+        assertTrue("Expected BacktestEngine.run swap net ($swapNet) <= free ($freeNet)", swapNet <= freeNet + 1e-9)
+        if (free.trades.any { (it.closeTsMs / 86_400_000L) > (it.openTsMs / 86_400_000L) }) {
+            assertTrue("Expected overnight swap to strictly reduce netR ($swapNet < $freeNet)", swapNet < freeNet)
+        }
+    }
+
+    @Test
+    fun vortexMicroEngine_handlesMixedZeroAndRealVolumeSafely() {
+        val baseTs = 1_766_400_000_000L
+        val bars = (0 until 48).map { i ->
+            val p = 3650.0 + i * 0.4
+            // Single zero-volume bar mixed into real futures volume must fall back consistently without skewing POC
+            val vol = if (i == 20) 0.0 else 500.0 + i * 5.0
+            Candle(baseTs + i * 900_000L, p, p + 3.0, p - 2.0, p + 0.5, vol)
+        }
+        val last = bars.last()
+        val quote = LiveQuote(last.close - 0.1, last.close + 0.1, last.close, 0.2, last.timestampMs + 900_000L, last.timestampMs + 900_000L, FeedSource.SWISSQUOTE_BBO)
+        val sig = VortexMicroEngine.evaluate(last.timestampMs + 900_000L, quote, bars)
+        assertNotNull(sig)
+        assertTrue(sig!!.pocPrice.isFinite() && sig.pocPrice > 3600.0)
+        assertTrue(sig.netRr.isFinite())
     }
 }
