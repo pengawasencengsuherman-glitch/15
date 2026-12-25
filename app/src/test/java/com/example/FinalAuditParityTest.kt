@@ -4,7 +4,9 @@ import com.example.core.AcademicQuantEngines
 import com.example.core.AdaptiveWeightTracker
 import com.example.core.ApexDirection
 import com.example.core.ApexQuantSignal
+import com.example.core.AppHealthMonitor
 import com.example.core.BacktestEngine
+import com.example.core.BadTickFilter
 import com.example.core.BasisCalibrator
 import com.example.core.Candle
 import com.example.core.DualEngineConfluence
@@ -421,6 +423,66 @@ class FinalAuditParityTest {
                 (it.segment == "OOS" && it.openTsMs < splitTs)
         }
         assertTrue("No IS trade may close after splitTs and no OOS trade may open before splitTs", leaked.isEmpty())
+    }
+
+    @Test
+    fun badTickFilter_rejectsInvalidQuotesAndBackwardTimestampSameSource() {
+        val filter = BadTickFilter()
+        val valid = LiveQuote(
+            bid = 3200.0,
+            ask = 3200.3,
+            quoteTimestampMs = 1_760_000_020_000L,
+            receivedAtMs = 1_760_000_020_100L,
+            source = FeedSource.SWISSQUOTE_BBO
+        )
+        assertTrue(filter.evaluate(valid, null, atrM5 = 2.0))
+
+        // NaN, crossed ask < bid, and absurdly low/negative price must be rejected
+        assertFalse(filter.evaluate(valid.copy(bid = Double.NaN, mid = Double.NaN), valid, atrM5 = 2.0))
+        assertFalse(filter.evaluate(valid.copy(bid = 3201.0, ask = 3200.0, mid = 3200.5), valid, atrM5 = 2.0))
+        assertFalse(filter.evaluate(valid.copy(bid = 0.0, ask = 0.5, mid = 0.25), valid, atrM5 = 2.0))
+
+        // Backward timestamp (> 5s older) from the same feed source must be rejected
+        val olderSameSource = valid.copy(
+            bid = 3199.5,
+            ask = 3199.8,
+            mid = 3199.65,
+            quoteTimestampMs = 1_760_000_010_000L
+        )
+        assertFalse(filter.evaluate(olderSameSource, valid, atrM5 = 2.0))
+
+        // Cross-source failover with slightly lagging upstream timestamp must remain accepted
+        val failoverQuote = valid.copy(
+            bid = 3200.2,
+            ask = 3200.5,
+            mid = 3200.35,
+            quoteTimestampMs = 1_760_000_010_000L,
+            source = FeedSource.GOLD_API
+        )
+        assertTrue(filter.evaluate(failoverQuote, valid, atrM5 = 2.0))
+    }
+
+    @Test
+    fun appHealthMonitor_asyncFlushAndSyncCrashPersistSafely() {
+        val dir = kotlin.io.path.createTempDirectory("zuhri_v33_health").toFile()
+        try {
+            AppHealthMonitor.resetForTest()
+            AppHealthMonitor.init(dir)
+            AppHealthMonitor.recordHeartbeat(1_760_000_500_000L)
+            AppHealthMonitor.flushPendingWrites()
+            AppHealthMonitor.recordCrash(IllegalArgumentException("v33-crash"), "worker", 1_760_000_600_000L)
+
+            // Crash write is synchronous; reload directly without extra wait
+            AppHealthMonitor.resetForTest()
+            AppHealthMonitor.init(dir)
+            val snap = AppHealthMonitor.snapshot()
+            assertEquals(1_760_000_500_000L, snap.lastHeartbeatMs)
+            assertEquals(1_760_000_600_000L, snap.lastCrashTimestampMs)
+            assertTrue(snap.lastCrashSummary.contains("v33-crash"))
+        } finally {
+            AppHealthMonitor.resetForTest()
+            dir.deleteRecursively()
+        }
     }
 }
 

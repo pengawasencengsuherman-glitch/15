@@ -177,10 +177,21 @@ fun LiveScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.width(8.dp))
+                            val isQuoteStale = quote != null && snapshot.staleTickSec > 20.0
                             StatusPill(
-                                text = quote?.source?.shortLabel ?: "OFFLINE",
-                                color = if (quote != null) EmeraldBuy else AmberGate,
-                                bgColor = if (quote != null) EmeraldDim else AmberDim,
+                                text = when {
+                                    quote == null -> "OFFLINE"
+                                    isQuoteStale -> "${quote.source.shortLabel} · BASI ${snapshot.staleTickSec.toInt()}d"
+                                    else -> quote.source.shortLabel
+                                },
+                                color = when {
+                                    quote == null || isQuoteStale -> AmberGate
+                                    else -> EmeraldBuy
+                                },
+                                bgColor = when {
+                                    quote == null || isQuoteStale -> AmberDim
+                                    else -> EmeraldDim
+                                },
                                 showDot = true
                             )
                         }

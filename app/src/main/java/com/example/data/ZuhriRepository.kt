@@ -372,6 +372,8 @@ class ZuhriRepository(
                     settingsStore.checkAndRollDailyKey(MarketSessionClock.nyDayKey(now))
                     tickQuote()
                     recomputeEngineState(System.currentTimeMillis())
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     _snapshot.update { it.copy(lastError = e.message ?: "Gangguan feed harga") }
                 }
@@ -403,6 +405,8 @@ class ZuhriRepository(
                         bootstrapWarmupVault()
                     }
                     runLongevityMaintenanceIfNeeded(now)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     _snapshot.update { it.copy(lastError = e.message ?: "Gangguan sinkronisasi candle") }
                 }
@@ -448,6 +452,8 @@ class ZuhriRepository(
                 bootstrapWarmupVault()
             }
             recomputeEngineState(System.currentTimeMillis())
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             _snapshot.update { it.copy(lastError = e.message ?: "Gagal menyegarkan data live") }
         } finally {
@@ -649,19 +655,42 @@ class ZuhriRepository(
         val m5Res = m5Def.await()
         val m15Res = m15Def.await()
         val h1Res = h1Def.await()
-        lastOhlcvSyncMs = System.currentTimeMillis()
+        val prevSnap = _snapshot.value
+
+        fun acceptNonRegressing(incoming: List<Candle>?, cached: List<Candle>): List<Candle>? {
+            if (incoming.isNullOrEmpty()) return null
+            val cachedLastTs = cached.lastOrNull()?.timestampMs ?: 0L
+            val incomingLastTs = incoming.last().timestampMs
+            return if (cachedLastTs > 0L && incomingLastTs < cachedLastTs) null else incoming
+        }
+
+        val acceptedM5 = acceptNonRegressing(m5Res?.first, prevSnap.candlesM5)
+        val acceptedM15 = acceptNonRegressing(m15Res?.first, prevSnap.candlesM15)
+        val acceptedH1 = acceptNonRegressing(h1Res?.first, prevSnap.candlesH1)
+        val anyAccepted = acceptedM5 != null || acceptedM15 != null || acceptedH1 != null
+
+        if (anyAccepted) {
+            lastOhlcvSyncMs = System.currentTimeMillis()
+        }
 
         _snapshot.update { curr ->
+            val hasCache = curr.candlesM5.isNotEmpty() || curr.candlesM15.isNotEmpty() || curr.candlesH1.isNotEmpty()
             curr.copy(
-                candlesM5 = m5Res?.first ?: curr.candlesM5,
-                candlesM15 = m15Res?.first ?: curr.candlesM15,
-                candlesH1 = h1Res?.first ?: curr.candlesH1,
-                ohlcvSource = m15Res?.second ?: m5Res?.second ?: h1Res?.second ?: curr.ohlcvSource
+                candlesM5 = acceptedM5 ?: curr.candlesM5,
+                candlesM15 = acceptedM15 ?: curr.candlesM15,
+                candlesH1 = acceptedH1 ?: curr.candlesH1,
+                ohlcvSource = (if (acceptedM15 != null) m15Res?.second else null)
+                    ?: (if (acceptedM5 != null) m5Res?.second else null)
+                    ?: (if (acceptedH1 != null) h1Res?.second else null)
+                    ?: curr.ohlcvSource,
+                lastError = if (!anyAccepted) {
+                    if (hasCache) "Feed OHLCV gagal/basi — memakai cache lokal" else "Feed OHLCV tidak tersedia — menunggu koneksi"
+                } else curr.lastError
             )
         }
         // Keep 60-day warmup backtest caches fresh with incoming live M15 & H1 bars (throttled disk write)
         val nowPersist = System.currentTimeMillis()
-        m15Res?.first?.takeIf { it.isNotEmpty() }?.let { freshM15 ->
+        acceptedM15?.let { freshM15 ->
             if (warmupM15Cache.isNotEmpty()) {
                 val mergedM15 = (warmupM15Cache + freshM15)
                     .associateBy { it.timestampMs }
@@ -675,7 +704,7 @@ class ZuhriRepository(
                 }
             }
         }
-        h1Res?.first?.takeIf { it.isNotEmpty() }?.let { freshH1 ->
+        acceptedH1?.let { freshH1 ->
             if (warmupH1Cache.isNotEmpty()) {
                 val mergedH1 = (warmupH1Cache + freshH1)
                     .associateBy { it.timestampMs }
@@ -1325,7 +1354,16 @@ class ZuhriRepository(
                         confluence.isTripleConfluence -> "KUAT 3/${confluence.totalEngines} · ${confluence.direction?.label}"
                         else -> "SEARAH ${confluence.agreementCount}/${confluence.totalEngines} · ${confluence.direction?.label}"
                     },
-                    confluence.summary
+                    confluence.summary + String.format(
+                        Locale.US,
+                        " [v%s | %s | spd $%.2f | ATR %.2f | %d/%d]",
+                        com.example.BuildConfig.VERSION_NAME,
+                        activeRegime.name,
+                        effectiveSpread,
+                        atrM15,
+                        confluence.agreementCount,
+                        confluence.totalEngines
+                    )
                 )
                 if (config.notifyOnConfluence) {
                     notifier.notifyDualConfluence(

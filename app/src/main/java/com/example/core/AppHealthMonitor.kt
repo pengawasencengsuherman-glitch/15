@@ -4,6 +4,8 @@ import androidx.compose.runtime.Immutable
 import java.io.File
 import java.io.PrintWriter
 import java.io.StringWriter
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -33,6 +35,9 @@ object AppHealthMonitor {
     private var storageDir: File? = null
     private val crashHandlerInstalled = AtomicBoolean(false)
     private val ioLock = Any()
+    private val ioExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "zuhri-health-io").apply { isDaemon = true }
+    }
 
     private val lastHeartbeatMs = AtomicLong(0L)
     private val autoRestartCount = AtomicInteger(0)
@@ -99,7 +104,7 @@ object AppHealthMonitor {
         storageDir?.let { dir ->
             atomicWriteText(File(dir, CRASH_LOG_FILE), body)
         }
-        persistStateAsyncSafe()
+        persistStateSyncSafe()
     }
 
     fun clearCrashLog() {
@@ -148,7 +153,15 @@ object AppHealthMonitor {
         return deleted
     }
 
+    fun flushPendingWrites(timeoutMs: Long = 2_000L) {
+        if (storageDir == null) return
+        runCatching {
+            ioExecutor.submit {}.get(timeoutMs, TimeUnit.MILLISECONDS)
+        }
+    }
+
     internal fun resetForTest() {
+        flushPendingWrites()
         storageDir = null
         crashHandlerInstalled.set(false)
         lastHeartbeatMs.set(0L)
@@ -197,17 +210,28 @@ object AppHealthMonitor {
         }
     }
 
+    private fun serializeState(): String = buildString {
+        append("hb=").append(lastHeartbeatMs.get()).append('\n')
+        append("restarts=").append(autoRestartCount.get()).append('\n')
+        append("crashTs=").append(lastCrashTimestampMs.get()).append('\n')
+        append("svcEnabled=").append(serviceEnabledMirror.get()).append('\n')
+        append("maintTs=").append(lastMaintenanceMs.get()).append('\n')
+        append("pruned=").append(prunedExportsCount.get()).append('\n')
+    }
+
+    private fun persistStateSyncSafe() {
+        val dir = storageDir ?: return
+        atomicWriteText(File(dir, STATE_FILE), serializeState())
+    }
+
     private fun persistStateAsyncSafe() {
         val dir = storageDir ?: return
-        val content = buildString {
-            append("hb=").append(lastHeartbeatMs.get()).append('\n')
-            append("restarts=").append(autoRestartCount.get()).append('\n')
-            append("crashTs=").append(lastCrashTimestampMs.get()).append('\n')
-            append("svcEnabled=").append(serviceEnabledMirror.get()).append('\n')
-            append("maintTs=").append(lastMaintenanceMs.get()).append('\n')
-            append("pruned=").append(prunedExportsCount.get()).append('\n')
+        val content = serializeState()
+        runCatching {
+            ioExecutor.execute {
+                atomicWriteText(File(dir, STATE_FILE), content)
+            }
         }
-        atomicWriteText(File(dir, STATE_FILE), content)
     }
 
     private fun atomicWriteText(target: File, text: String) {

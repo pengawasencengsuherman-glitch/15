@@ -77,6 +77,23 @@ class BadTickFilter {
     private var pendingSpike: LiveQuote? = null
 
     fun evaluate(fetched: LiveQuote, prev: LiveQuote?, atrM5: Double): Boolean {
+        if (!fetched.bid.isFinite() ||
+            !fetched.ask.isFinite() ||
+            !fetched.mid.isFinite() ||
+            fetched.mid <= 100.0 ||
+            fetched.ask < fetched.bid
+        ) {
+            return false
+        }
+        if (prev != null &&
+            fetched.source == prev.source &&
+            prev.quoteTimestampMs > 0L &&
+            fetched.quoteTimestampMs > 0L &&
+            fetched.quoteTimestampMs < prev.quoteTimestampMs - 5_000L
+        ) {
+            // Out-of-order stale packet from the same feed source
+            return false
+        }
         if (prev == null || atrM5 <= 0.5) {
             pendingSpike = null
             return true

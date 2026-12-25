@@ -69,7 +69,7 @@ fun BlueprintSheet(onDismiss: () -> Unit) {
                 Spacer(modifier = Modifier.height(8.dp))
             }
 
-            items(BlueprintReference.chapters) { ch ->
+            items(BlueprintReference.chapters, key = { it.number }) { ch ->
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -106,7 +106,7 @@ fun BlueprintSheet(onDismiss: () -> Unit) {
                 Spacer(modifier = Modifier.height(4.dp))
             }
 
-            items(BlueprintReference.retiredItems) { itemText ->
+            items(BlueprintReference.retiredItems, key = { it }) { itemText ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

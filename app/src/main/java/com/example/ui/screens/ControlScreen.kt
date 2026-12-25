@@ -798,11 +798,41 @@ fun ControlScreen(
                         value = "≤2.000 closed (OPEN aman) · ${health.prunedExportsCount} tmp dibersihkan"
                     )
                     HealthMetricRow(
+                        label = "Versi Build APK",
+                        value = "v${com.example.BuildConfig.VERSION_NAME} (${com.example.BuildConfig.VERSION_CODE})"
+                    )
+                    HealthMetricRow(
+                        label = "Feed Quote & Usia Cache",
+                        value = snapshot.quote?.let { q ->
+                            val ageSec = snapshot.staleTickSec.toInt()
+                            val stateTag = if (snapshot.staleTickSec > 20.0) "BASI" else "LIVE"
+                            "${q.source.shortLabel} ($stateTag) · ${q.latencyMs}ms · ${ageSec}d lalu"
+                        } ?: "Offline (belum ada tick)"
+                    )
+                    HealthMetricRow(
                         label = "Vault Crash Lokal",
                         value = if (hasCrash) {
                             "${MarketSessionClock.formatWibShortDateTime(health.lastCrashTimestampMs)}"
                         } else "Bersih (0 crash tercatat)"
                     )
+                }
+                if (snapshot.lastError != null) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AmberDim.copy(alpha = 0.5f))
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Status Feed: ${snapshot.lastError}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                            color = AmberGate,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 if (hasCrash) {
                     Spacer(modifier = Modifier.height(8.dp))
