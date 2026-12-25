@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Cloud sync metadata for an authenticated Zuhri XAU V3 operator.",
+      "description": "Cloud sync metadata for an authenticated GoldNote XAU operator.",
       "type": "object",
       "properties": {
         "userId": {

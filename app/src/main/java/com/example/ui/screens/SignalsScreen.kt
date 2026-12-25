@@ -360,7 +360,7 @@ private fun SignalHistoryRow(
         OutlinedButton(
             onClick = {
                 val cm = copyContext.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                cm?.setPrimaryClip(ClipData.newPlainText("Zuhri XAU Signal", SignalCopyFormatter.formatSignal(signal, brokerPriceOffsetUsd)))
+                cm?.setPrimaryClip(ClipData.newPlainText("GoldNote XAU Signal", SignalCopyFormatter.formatSignal(signal, brokerPriceOffsetUsd)))
                 copied = true
             },
             border = BorderStroke(1.dp, (if (copied) EmeraldBuy else BullionGold).copy(alpha = 0.55f)),

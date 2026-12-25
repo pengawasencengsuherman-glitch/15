@@ -128,7 +128,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showEmergencyErrorView(error: Throwable) {
         val report = buildString {
-            appendLine("Zuhri XAU V3 gagal membuka layar utama.")
+            appendLine("GoldNote XAU gagal membuka layar utama.")
             appendLine("Perangkat: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})")
             appendLine("Error: ${error::class.java.name}: ${error.message.orEmpty()}")
             appendLine()
@@ -145,7 +145,7 @@ class MainActivity : ComponentActivity() {
             setPadding(pad, pad * 2, pad, pad)
         }
         val title = TextView(this).apply {
-            text = "Diagnostik Startup — Zuhri XAU V3"
+            text = "Diagnostik Startup — GoldNote XAU"
             setTextColor(android.graphics.Color.parseColor("#E5B54D"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
         }
@@ -452,7 +452,7 @@ private fun TerminalTopBar(
             Spacer(modifier = Modifier.width(8.dp))
             Column {
                 Text(
-                    text = "Zuhri XAU V3",
+                    text = "GoldNote XAU",
                     style = MaterialTheme.typography.titleMedium,
                     color = InkPrimary,
                     fontWeight = FontWeight.Bold
