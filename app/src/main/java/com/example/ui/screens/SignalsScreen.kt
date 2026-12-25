@@ -89,7 +89,12 @@ fun SignalsScreen(
     onRequestAiReview: (com.example.core.SignalRecapSummary) -> Unit,
     onRequestAiMacro: () -> Unit,
     onDismissAiInsight: () -> Unit,
-    brokerPriceOffsetUsd: Double = 0.0
+    brokerPriceOffsetUsd: Double = 0.0,
+    aiStreamState: com.example.data.ai.AiStreamState = com.example.data.ai.AiStreamState.Idle,
+    isSignedIn: Boolean = false,
+    onAskCoach: (String) -> Unit = {},
+    onRequestOfflineReview: (com.example.core.SignalRecapSummary) -> Unit = {},
+    onSaveInsightToCloud: () -> Unit = {}
 ) {
     var filter by remember { mutableStateOf("SEMUA") }
     var recapPeriod by remember { mutableStateOf(RecapPeriod.DAYS_30) }
@@ -135,8 +140,13 @@ fun SignalsScreen(
         item {
             AiCompanionOptionalCard(
                 insight = aiInsight,
+                aiStreamState = aiStreamState,
+                isSignedIn = isSignedIn,
                 onRequestReview = { onRequestAiReview(recap) },
                 onRequestMacro = onRequestAiMacro,
+                onAskCoach = { q -> onAskCoach(q) },
+                onRequestOfflineReview = { onRequestOfflineReview(recap) },
+                onSaveInsightToCloud = onSaveInsightToCloud,
                 onDismissInsight = onDismissAiInsight
             )
         }

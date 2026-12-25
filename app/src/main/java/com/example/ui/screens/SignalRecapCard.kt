@@ -27,6 +27,10 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -304,37 +308,53 @@ private fun EquityRSparkline(
 @Composable
 fun AiCompanionOptionalCard(
     insight: AiInsightResult?,
+    aiStreamState: com.example.data.ai.AiStreamState = com.example.data.ai.AiStreamState.Idle,
+    isSignedIn: Boolean = false,
     onRequestReview: () -> Unit,
     onRequestMacro: () -> Unit,
+    onAskCoach: (String) -> Unit = {},
+    onRequestOfflineReview: () -> Unit = {},
+    onSaveInsightToCloud: () -> Unit = {},
     onDismissInsight: () -> Unit
 ) {
+    var coachQuestion by remember { mutableStateOf("") }
+
     TerminalCard(
-        borderColor = EmeraldBuy.copy(alpha = 0.35f),
+        borderColor = BullionGold.copy(alpha = 0.45f),
         modifier = Modifier.testTag("ai_companion_card")
     ) {
         SectionHeader(
-            title = "Evaluasi Disiplin Mandiri (Offline)",
-            badge = "100% OFFLINE",
-            badgeColor = EmeraldBuy
+            title = "Otak AI Coach (Gemini)",
+            badge = when (aiStreamState) {
+                is com.example.data.ai.AiStreamState.Loading -> "PROSES"
+                is com.example.data.ai.AiStreamState.Streaming -> "LIVE"
+                is com.example.data.ai.AiStreamState.Error -> "ERROR"
+                else -> "GEMINI"
+            },
+            badgeColor = when (aiStreamState) {
+                is com.example.data.ai.AiStreamState.Error -> CrimsonSell
+                is com.example.data.ai.AiStreamState.Streaming -> IceCyan
+                else -> BullionGold
+            }
         )
         Spacer(modifier = Modifier.height(6.dp))
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(8.dp))
-                .background(EmeraldDim.copy(alpha = 0.45f))
+                .background(GoldContainer.copy(alpha = 0.45f))
                 .padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Rounded.Shield,
+                imageVector = Icons.Rounded.AutoAwesome,
                 contentDescription = null,
-                tint = EmeraldBuy,
+                tint = BullionGold,
                 modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "Evaluasi nyata 100% offline dari Profit Factor, Playbook, streak loss, sesi aktif, dan agenda berita USD — tanpa layanan cloud.",
+                text = "Analisis jurnal, risiko makro USD & tanya-jawab Coach real-time dari data live terminal melalui Firebase AI Logic (tanpa API key).",
                 style = MaterialTheme.typography.labelSmall,
                 color = InkPrimary
             )
@@ -346,7 +366,7 @@ fun AiCompanionOptionalCard(
         ) {
             OutlinedButton(
                 onClick = onRequestReview,
-                border = BorderStroke(1.dp, BullionGold.copy(alpha = 0.6f)),
+                border = BorderStroke(1.dp, BullionGold.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
@@ -354,11 +374,11 @@ fun AiCompanionOptionalCard(
             ) {
                 Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = BullionGold, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(5.dp))
-                Text("Review Jurnal", color = BullionGold, maxLines = 1)
+                Text("Review AI", color = BullionGold, maxLines = 1)
             }
             OutlinedButton(
                 onClick = onRequestMacro,
-                border = BorderStroke(1.dp, IceCyan.copy(alpha = 0.6f)),
+                border = BorderStroke(1.dp, IceCyan.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .weight(1f)
                     .heightIn(min = 48.dp)
@@ -367,60 +387,195 @@ fun AiCompanionOptionalCard(
                 Text("Risiko USD", color = IceCyan, maxLines = 1)
             }
         }
-
-        if (insight != null) {
-            Spacer(modifier = Modifier.height(8.dp))
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = ElevatedGraphite,
-                border = BorderStroke(1.dp, HairlineBorder)
-            ) {
-                Column(modifier = Modifier.padding(10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StatusPill(
-                            text = "ANALISIS OFFLINE",
-                            color = EmeraldBuy,
-                            bgColor = EmeraldDim
-                        )
-                        IconButton(
-                            onClick = onDismissInsight,
-                            modifier = Modifier.testTag("ai_dismiss_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Tutup evaluasi offline",
-                                tint = InkSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            androidx.compose.material3.OutlinedTextField(
+                value = coachQuestion,
+                onValueChange = { coachQuestion = it },
+                placeholder = { Text("Tanya Coach AI soal risiko/sesi ini...", style = MaterialTheme.typography.labelSmall) },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodySmall.copy(color = InkPrimary),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("ai_coach_input")
+            )
+            OutlinedButton(
+                onClick = {
+                    val q = coachQuestion.trim()
+                    if (q.isNotEmpty()) {
+                        onAskCoach(q)
+                        coachQuestion = ""
                     }
-                    Text(
-                        text = insight.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = InkPrimary,
-                        fontWeight = FontWeight.Bold
+                },
+                enabled = coachQuestion.isNotBlank() && aiStreamState !is com.example.data.ai.AiStreamState.Loading,
+                border = BorderStroke(1.dp, BullionGold.copy(alpha = 0.65f)),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("ai_coach_send_button")
+            ) {
+                Text("Tanya", color = BullionGold, maxLines = 1)
+            }
+        }
+        Spacer(modifier = Modifier.height(6.dp))
+        OutlinedButton(
+            onClick = onRequestOfflineReview,
+            border = BorderStroke(1.dp, EmeraldBuy.copy(alpha = 0.5f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .testTag("offline_review_button")
+        ) {
+            Icon(Icons.Rounded.Shield, contentDescription = null, tint = EmeraldBuy, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Evaluasi Cepat Offline (Lokal Room Vault)", color = EmeraldBuy, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        }
+
+        when (aiStreamState) {
+            is com.example.data.ai.AiStreamState.Loading -> {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(ElevatedGraphite)
+                        .padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    androidx.compose.material3.CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = BullionGold,
+                        strokeWidth = 2.dp
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
+                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
-                        text = insight.body,
+                        text = "Menghubungkan ke ${aiStreamState.modelUsed}...",
                         style = MaterialTheme.typography.bodySmall,
                         color = InkSecondary
                     )
-                    if (insight.groundingStamp.isNotBlank()) {
+                }
+            }
+            is com.example.data.ai.AiStreamState.Streaming -> {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = ElevatedGraphite,
+                    border = BorderStroke(1.dp, IceCyan.copy(alpha = 0.5f))
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        StatusPill(text = "STREAMING · ${aiStreamState.modelUsed}", color = IceCyan, bgColor = ElevatedGraphite)
                         Spacer(modifier = Modifier.height(6.dp))
+                        Text(aiStreamState.title, style = MaterialTheme.typography.titleSmall, color = InkPrimary, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(aiStreamState.partialText, style = MaterialTheme.typography.bodySmall, color = InkSecondary)
+                    }
+                }
+            }
+            is com.example.data.ai.AiStreamState.Error -> {
+                Spacer(modifier = Modifier.height(8.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    color = ElevatedGraphite,
+                    border = BorderStroke(1.dp, CrimsonSell.copy(alpha = 0.6f))
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            StatusPill(text = "GEMINI ERROR", color = CrimsonSell, bgColor = ElevatedGraphite)
+                            IconButton(
+                                onClick = onDismissInsight,
+                                modifier = Modifier.testTag("ai_dismiss_button")
+                            ) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Tutup error AI", tint = InkSecondary, modifier = Modifier.size(18.dp))
+                            }
+                        }
                         Text(
-                            text = insight.groundingStamp,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
-                            color = IceCyan
+                            text = aiStreamState.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CrimsonSell
                         )
+                    }
+                }
+            }
+            else -> {
+                if (insight != null) {
+                    val isOffline = insight.notice.contains("offline", ignoreCase = true)
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        color = ElevatedGraphite,
+                        border = BorderStroke(1.dp, HairlineBorder)
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                StatusPill(
+                                    text = if (isOffline) "ANALISIS OFFLINE" else "ANALISIS GEMINI",
+                                    color = if (isOffline) EmeraldBuy else BullionGold,
+                                    bgColor = if (isOffline) EmeraldDim else GoldContainer
+                                )
+                                IconButton(
+                                    onClick = onDismissInsight,
+                                    modifier = Modifier.testTag("ai_dismiss_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Tutup evaluasi",
+                                        tint = InkSecondary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = insight.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = InkPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = insight.body,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = InkSecondary
+                            )
+                            if (insight.groundingStamp.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = insight.groundingStamp,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                                    color = IceCyan
+                                )
+                            }
+                            if (!isOffline && isSignedIn && aiStreamState is com.example.data.ai.AiStreamState.Success) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                OutlinedButton(
+                                    onClick = onSaveInsightToCloud,
+                                    border = BorderStroke(1.dp, BullionGold.copy(alpha = 0.65f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("ai_save_cloud_button")
+                                ) {
+                                    Text("Simpan ke Memori Cloud", color = BullionGold, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 }
+

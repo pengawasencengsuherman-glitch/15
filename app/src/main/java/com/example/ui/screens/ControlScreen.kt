@@ -125,7 +125,17 @@ fun ControlScreen(
     onExportAllCsv: ((List<TradingSignal>) -> Unit) -> Unit = { cb -> cb(signals) },
     warmupM15Count: Int = snapshot.candlesM15.size,
     warmupH1Count: Int = snapshot.candlesH1.size,
-    onOpenBlueprint: () -> Unit
+    onOpenBlueprint: () -> Unit,
+    currentUser: com.example.firebase.AuthAccountInfo? = null,
+    authLoading: Boolean = false,
+    authError: String? = null,
+    cloudSyncState: com.example.data.cloud.CloudSyncState = com.example.data.cloud.CloudSyncState.Idle,
+    savedInsightsCount: Int = 0,
+    enginePerfTelemetry: Triple<Long, Long, Long> = Triple(0L, 0L, 0L),
+    onSignInGoogle: () -> Unit = {},
+    onSignOut: () -> Unit = {},
+    onPushCloud: () -> Unit = {},
+    onPullCloud: () -> Unit = {}
 ) {
     val exportContext = LocalContext.current
     val ioScope = rememberCoroutineScope()
@@ -200,6 +210,104 @@ fun ControlScreen(
             .testTag("control_screen_list"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // 0. Memori Cloud (Google Sign-In + Firestore)
+        item {
+            TerminalCard(borderColor = IceCyan.copy(alpha = 0.45f)) {
+                SectionHeader(
+                    title = "Memori Cloud (Firestore)",
+                    badge = if (currentUser != null) "TERHUBUNG" else "LOKAL",
+                    badgeColor = if (currentUser != null) EmeraldBuy else AmberGate
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                if (currentUser == null) {
+                    Text(
+                        text = "Masuk dengan Google untuk menyinkronkan jurnal sinyal, pengaturan risiko, dan arsip analisis AI ke cloud terenkripsi per akun.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = InkSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    com.example.firebase.GoogleSignInButton(
+                        isLoading = authLoading,
+                        label = "Masuk dengan Google",
+                        onClick = onSignInGoogle
+                    )
+                } else {
+                    Text(
+                        text = "${currentUser.displayName}${if (currentUser.email.isNotBlank()) " · ${currentUser.email}" else ""}",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = InkPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Arsip analisis AI di cloud: $savedInsightsCount dokumen.",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = MonoFont),
+                        color = InkTertiary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(
+                            onClick = onPushCloud,
+                            enabled = cloudSyncState !is com.example.data.cloud.CloudSyncState.Syncing,
+                            border = BorderStroke(1.dp, BullionGold.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("cloud_push_button")
+                        ) {
+                            Text("Simpan ke Cloud", color = BullionGold, maxLines = 1, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = onPullCloud,
+                            enabled = cloudSyncState !is com.example.data.cloud.CloudSyncState.Syncing,
+                            border = BorderStroke(1.dp, IceCyan.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("cloud_pull_button")
+                        ) {
+                            Text("Pulihkan Cloud", color = IceCyan, maxLines = 1, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = onSignOut,
+                        enabled = !authLoading,
+                        border = BorderStroke(1.dp, HairlineBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("google_sign_out_button")
+                    ) {
+                        Text("Keluar Akun Google", color = InkSecondary, maxLines = 1)
+                    }
+                }
+                if (!authError.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = authError,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CrimsonSell
+                    )
+                }
+                when (cloudSyncState) {
+                    is com.example.data.cloud.CloudSyncState.Syncing -> {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(cloudSyncState.message, style = MaterialTheme.typography.labelSmall, color = IceCyan)
+                    }
+                    is com.example.data.cloud.CloudSyncState.Success -> {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(cloudSyncState.message, style = MaterialTheme.typography.labelSmall, color = EmeraldBuy)
+                    }
+                    is com.example.data.cloud.CloudSyncState.Error -> {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(cloudSyncState.message, style = MaterialTheme.typography.labelSmall, color = CrimsonSell)
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
         // 1. 24/5 Always-On Engine Preferences
         item {
             TerminalCard {
@@ -677,6 +785,13 @@ fun ControlScreen(
                     HealthMetricRow(
                         label = "Cache Warmup M15 / H1",
                         value = "$warmupM15Count M15 · $warmupH1Count H1 bar"
+                    )
+                    val (lastMs, hits, misses) = enginePerfTelemetry
+                    val totalCalls = hits + misses
+                    val hitRate = if (totalCalls > 0) (hits * 100L) / totalCalls else 0L
+                    HealthMetricRow(
+                        label = "Motor Komputasi & Cache",
+                        value = "${lastMs} ms/siklus · hit ${hitRate}% ($hits/$totalCalls)"
                     )
                     HealthMetricRow(
                         label = "Higiene DB & File Export",

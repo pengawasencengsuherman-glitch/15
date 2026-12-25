@@ -185,6 +185,75 @@ class ZuhriRepository(
     @Volatile
     private var lastWarmupFetchAttemptMs: Long = 0L
 
+    private data class IndicatorCacheKey(
+        val evalM15Size: Int,
+        val evalM15LastTs: Long,
+        val evalM15LastCloseBits: Long,
+        val evalH1Size: Int,
+        val evalH1LastTs: Long,
+        val alignedM5Size: Int,
+        val alignedM5LastTs: Long,
+        val offsetCents: Long,
+        val spreadSampleCount: Int,
+        val spreadLastBits: Long,
+        val brokerPreset: String,
+        val rangingSampleCount: Int
+    )
+
+    private data class CachedIndicators(
+        val key: IndicatorCacheKey,
+        val atrM5: Double,
+        val atrM15: Double,
+        val adx14: Double,
+        val closesM15: List<Double>,
+        val er14: Double,
+        val rsi14: Double,
+        val bbUpper: Double,
+        val bbMid: Double,
+        val bbLower: Double,
+        val vwapSeries: List<Double>,
+        val vwap: Double,
+        val ema50Htf: Double,
+        val ema200Htf: Double,
+        val htfBias: String,
+        val asianHigh: Double,
+        val asianLow: Double,
+        val medVol: Double,
+        val currentVol: Double,
+        val medSpread: Double,
+        val dynamicRangingZ90: Double,
+        val momentum: com.example.core.MomentumState,
+        val keyLevels: com.example.core.KeyPriceLevels?
+    )
+
+    private data class ResearchH1CacheKey(
+        val warmupSize: Int,
+        val warmupLastTs: Long,
+        val liveSize: Int,
+        val liveLastTs: Long,
+        val offsetCents: Long,
+        val skippedAnomaly: Boolean
+    )
+
+    private var cachedIndicators: CachedIndicators? = null
+    private var cachedResearchH1Key: ResearchH1CacheKey? = null
+    private var cachedResearchH1Merged: List<Candle> = emptyList()
+
+    @Volatile
+    var lastComputeDurationMs: Long = 0L
+        private set
+
+    @Volatile
+    var indicatorCacheHits: Long = 0L
+        private set
+
+    @Volatile
+    var indicatorCacheMisses: Long = 0L
+        private set
+
+    fun performanceTelemetry(): Triple<Long, Long, Long> =
+        Triple(lastComputeDurationMs, indicatorCacheHits, indicatorCacheMisses)
+
     private val activeShadows = ArrayList<ShadowPositionRecord>()
     private var shadowWins = 0
     private var shadowLosses = 0
@@ -655,6 +724,7 @@ class ZuhriRepository(
     private suspend fun recomputeEngineState(nowMs: Long) {
         initJob.join()
         recomputeMutex.withLock {
+            val computeStartNs = System.nanoTime()
             val curr = _snapshot.value
             val quote = curr.quote
             val m5 = curr.candlesM5
@@ -686,40 +756,125 @@ class ZuhriRepository(
             val closedM5 = BasisCalibrator.closedBarsOnly(alignedM5, 5L * 60_000L, nowMs)
             val evalM5 = if (closedM5.size >= 24) closedM5 else alignedM5
 
-            val atrM5 = if (alignedM5.size >= 15) Indicators.wilderAtr(alignedM5, 14) else max(Indicators.wilderAtr(evalM15, 14) * 0.55, 1.5)
-            val atrM15 = if (evalM15.size >= 15) Indicators.wilderAtr(evalM15, 14) else 3.0
-            val adx14 = if (evalM15.size >= 30) Indicators.wilderAdx(evalM15, 14) else 20.0
-            val closesM15 = evalM15.map { it.close }
-            val er14 = Indicators.kaufmanEr(closesM15, 14)
-            val rsi14 = Indicators.rsi14(closesM15, 14)
-            val bb = Indicators.bollingerBands(closesM15, 20, 2.0)
-            val vwapSeries = Indicators.sessionVwapSeries(evalM15)
-            val vwap = vwapSeries.lastOrNull() ?: quote?.mid ?: closesM15.lastOrNull() ?: 0.0
+            val spreadMeta = synchronized(rollingSpreadSamples) {
+                rollingSpreadSamples.size to (rollingSpreadSamples.lastOrNull() ?: 0.0).toRawBits()
+            }
+            val indKey = IndicatorCacheKey(
+                evalM15Size = evalM15.size,
+                evalM15LastTs = evalM15.lastOrNull()?.timestampMs ?: 0L,
+                evalM15LastCloseBits = (evalM15.lastOrNull()?.close ?: 0.0).toRawBits(),
+                evalH1Size = evalH1.size,
+                evalH1LastTs = evalH1.lastOrNull()?.timestampMs ?: 0L,
+                alignedM5Size = alignedM5.size,
+                alignedM5LastTs = alignedM5.lastOrNull()?.timestampMs ?: 0L,
+                offsetCents = Math.round(calM15.offsetUsd * 100.0),
+                spreadSampleCount = spreadMeta.first,
+                spreadLastBits = spreadMeta.second,
+                brokerPreset = config.brokerPreset,
+                rangingSampleCount = rangingZDriftSamples.size
+            )
 
-            val closesH1 = evalH1.map { it.close }
-            val useFastHtf = closesH1.size < 180
-            val ema50Htf = when {
-                closesH1.size >= 20 && useFastHtf -> Indicators.emaLast(closesH1, 21)
-                closesH1.size >= 20 -> Indicators.emaLast(closesH1, 50)
-                else -> vwap
-            }
-            val ema200Htf = when {
-                closesH1.size >= 55 && useFastHtf -> Indicators.emaLast(closesH1, 55)
-                closesH1.size >= 60 -> Indicators.emaLast(closesH1, 200)
-                else -> ema50Htf
-            }
-            val htfBias = when {
-                ema50Htf > ema200Htf + atrM15 * 0.05 -> "BULLISH"
-                ema50Htf < ema200Htf - atrM15 * 0.05 -> "BEARISH"
-                else -> "NETRAL"
+            val prevCached = cachedIndicators
+            val indBundle = if (prevCached != null && prevCached.key == indKey) {
+                indicatorCacheHits++
+                prevCached
+            } else {
+                indicatorCacheMisses++
+                val atrM5 = if (alignedM5.size >= 15) Indicators.wilderAtr(alignedM5, 14) else max(Indicators.wilderAtr(evalM15, 14) * 0.55, 1.5)
+                val atrM15 = if (evalM15.size >= 15) Indicators.wilderAtr(evalM15, 14) else 3.0
+                val adx14 = if (evalM15.size >= 30) Indicators.wilderAdx(evalM15, 14) else 20.0
+                val closesM15 = evalM15.map { it.close }
+                val er14 = Indicators.kaufmanEr(closesM15, 14)
+                val rsi14 = Indicators.rsi14(closesM15, 14)
+                val bb = Indicators.bollingerBands(closesM15, 20, 2.0)
+                val vwapSeries = Indicators.sessionVwapSeries(evalM15)
+                val vwap = vwapSeries.lastOrNull() ?: quote?.mid ?: closesM15.lastOrNull() ?: 0.0
+
+                val closesH1 = evalH1.map { it.close }
+                val useFastHtf = closesH1.size < 180
+                val ema50Htf = when {
+                    closesH1.size >= 20 && useFastHtf -> Indicators.emaLast(closesH1, 21)
+                    closesH1.size >= 20 -> Indicators.emaLast(closesH1, 50)
+                    else -> vwap
+                }
+                val ema200Htf = when {
+                    closesH1.size >= 55 && useFastHtf -> Indicators.emaLast(closesH1, 55)
+                    closesH1.size >= 60 -> Indicators.emaLast(closesH1, 200)
+                    else -> ema50Htf
+                }
+                val htfBias = when {
+                    ema50Htf > ema200Htf + atrM15 * 0.05 -> "BULLISH"
+                    ema50Htf < ema200Htf - atrM15 * 0.05 -> "BEARISH"
+                    else -> "NETRAL"
+                }
+
+                val (asianHigh, asianLow) = Indicators.asianSessionRange(evalM15)
+                val medVol = if (evalM15.isNotEmpty()) {
+                    Indicators.medianVolumeSameHour(evalM15, evalM15.last().timestampMs, 20)
+                } else 100.0
+                val rawLastVol = evalM15.lastOrNull()?.volume ?: 0.0
+                val currentVol = if (rawLastVol > 0.0) rawLastVol else medVol
+
+                val spreadSampleList = synchronized(rollingSpreadSamples) { rollingSpreadSamples.toList() }
+                val medSpread = if (spreadSampleList.size >= 20) {
+                    Indicators.median(spreadSampleList).coerceIn(0.08, 1.50)
+                } else when (config.brokerPreset) {
+                    "ECN_RAW" -> 0.22
+                    "STANDARD" -> 0.35
+                    else -> 0.25
+                }
+
+                val dynamicRangingZ90 = if (rangingZDriftSamples.size >= 15) {
+                    max(1.8, Indicators.percentile(rangingZDriftSamples.toList(), 90.0))
+                } else 1.9
+
+                val computedMomentum = ZfCoreEngine.computeMomentumState(closesM15)
+                val computedLevels = Indicators.computeKeyPriceLevels(calM15.candles)
+
+                CachedIndicators(
+                    key = indKey,
+                    atrM5 = atrM5,
+                    atrM15 = atrM15,
+                    adx14 = adx14,
+                    closesM15 = closesM15,
+                    er14 = er14,
+                    rsi14 = rsi14,
+                    bbUpper = bb.upper,
+                    bbMid = bb.mid,
+                    bbLower = bb.lower,
+                    vwapSeries = vwapSeries,
+                    vwap = vwap,
+                    ema50Htf = ema50Htf,
+                    ema200Htf = ema200Htf,
+                    htfBias = htfBias,
+                    asianHigh = asianHigh,
+                    asianLow = asianLow,
+                    medVol = medVol,
+                    currentVol = currentVol,
+                    medSpread = medSpread,
+                    dynamicRangingZ90 = dynamicRangingZ90,
+                    momentum = computedMomentum,
+                    keyLevels = computedLevels
+                ).also { cachedIndicators = it }
             }
 
-            val (asianHigh, asianLow) = Indicators.asianSessionRange(evalM15)
-            val medVol = if (evalM15.isNotEmpty()) {
-                Indicators.medianVolumeSameHour(evalM15, evalM15.last().timestampMs, 20)
-            } else 100.0
-            val rawLastVol = evalM15.lastOrNull()?.volume ?: 0.0
-            val currentVol = if (rawLastVol > 0.0) rawLastVol else medVol
+            val atrM5 = indBundle.atrM5
+            val atrM15 = indBundle.atrM15
+            val adx14 = indBundle.adx14
+            val closesM15 = indBundle.closesM15
+            val er14 = indBundle.er14
+            val rsi14 = indBundle.rsi14
+            val vwapSeries = indBundle.vwapSeries
+            val vwap = if (indBundle.vwap > 0.0) indBundle.vwap else (quote?.mid ?: closesM15.lastOrNull() ?: 0.0)
+            val ema50Htf = indBundle.ema50Htf
+            val ema200Htf = indBundle.ema200Htf
+            val htfBias = indBundle.htfBias
+            val asianHigh = indBundle.asianHigh
+            val asianLow = indBundle.asianLow
+            val medVol = indBundle.medVol
+            val currentVol = indBundle.currentVol
+            val medSpread = indBundle.medSpread
+            val dynamicRangingZ90 = indBundle.dynamicRangingZ90
 
             if (sRawHistory.size < ZfCoreEngine.MIN_WARMUP_SESSIONS && evalM15.size >= 60) {
                 val seedSamples = ArrayList<Double>()
@@ -741,19 +896,6 @@ class ZuhriRepository(
                 }
             }
 
-            val spreadSampleList = synchronized(rollingSpreadSamples) { rollingSpreadSamples.toList() }
-            val medSpread = if (spreadSampleList.size >= 20) {
-                Indicators.median(spreadSampleList).coerceIn(0.08, 1.50)
-            } else when (config.brokerPreset) {
-                "ECN_RAW" -> 0.22
-                "STANDARD" -> 0.35
-                else -> 0.25
-            }
-
-            val dynamicRangingZ90 = if (rangingZDriftSamples.size >= 15) {
-                max(1.8, Indicators.percentile(rangingZDriftSamples.toList(), 90.0))
-            } else 1.9
-
             val indicators = IndicatorSnapshot(
                 pAnchorVwap = vwap,
                 atrM5 = atrM5,
@@ -761,9 +903,9 @@ class ZuhriRepository(
                 adx14 = adx14,
                 er14 = er14,
                 rsi14 = rsi14,
-                bbUpper = bb.upper,
-                bbMid = bb.mid,
-                bbLower = bb.lower,
+                bbUpper = indBundle.bbUpper,
+                bbMid = indBundle.bbMid,
+                bbLower = indBundle.bbLower,
                 ema50Htf = ema50Htf,
                 ema200Htf = ema200Htf,
                 htfBias = htfBias,
@@ -786,7 +928,7 @@ class ZuhriRepository(
                 recentSRawSeries = sRawHistory.takeLast(24)
             )
 
-            val momentum = ZfCoreEngine.computeMomentumState(closesM15)
+            val momentum = indBundle.momentum
 
             val rawRegime = ZfCoreEngine.classifyRegime2x2(adx14, er14)
             val lastBarTs = evalM15.lastOrNull()?.timestampMs ?: 0L
@@ -810,7 +952,7 @@ class ZuhriRepository(
                 if (stress.sRaw.isFinite()) {
                     sRawHistory.add(stress.sRaw)
                     if (sRawHistory.size > 1200) {
-                        sRawHistory = sRawHistory.takeLast(1200).toMutableList()
+                        sRawHistory.subList(0, sRawHistory.size - 1200).clear()
                     }
                     val payload = "$lastBarTs|${String.format(Locale.US, "%.2f", pMarket)}|${String.format(Locale.US, "%.4f", stress.sRaw)}"
                     val checksum = Indicators.sha256Short(payload)
@@ -956,7 +1098,7 @@ class ZuhriRepository(
             }
 
             val quoteForEngines = effectiveQuote ?: quote
-            val computedKeyLevels = Indicators.computeKeyPriceLevels(calM15.candles)
+            val computedKeyLevels = indBundle.keyLevels
             val extraCostPerOz = config.slippageBufferUsd + config.commissionRtPerLot / config.contractSizeOz.coerceAtLeast(1.0)
             val currentMid = quoteForEngines?.mid ?: evalM15.lastOrNull()?.close ?: 0.0
             val shouldEvalCompanions = lastEngineEvalBarTs == 0L ||
@@ -1413,6 +1555,7 @@ class ZuhriRepository(
             if (runtimeDirty) {
                 persistRuntimeStateLocked()
             }
+            lastComputeDurationMs = ((System.nanoTime() - computeStartNs) / 1_000_000L).coerceAtLeast(0L)
 
             // Automatic live/catch-up outcome resolver for open archived signals (strictly closed M15 bars!)
             if (isNewM15Bar || nowMs - lastAutoResolveCheckMs >= 5_000L) {
@@ -1696,6 +1839,27 @@ class ZuhriRepository(
         return Result.success(payload.signals.size)
     }
 
+    suspend fun mergeCloudBackup(
+        pulledSignals: List<TradingSignal>,
+        pulledSettings: com.example.data.cloud.CloudEngineSettingsDoc?
+    ): Int {
+        initJob.join()
+        var mergedCount = 0
+        recomputeMutex.withLock {
+            if (pulledSignals.isNotEmpty()) {
+                withContext(Dispatchers.IO) {
+                    database.signalDao().insertAllIfAbsent(pulledSignals.map { SignalEntity.fromDomain(it) })
+                }
+                mergedCount = pulledSignals.size
+            }
+            if (pulledSettings != null) {
+                settingsStore.updateConfig { cfg -> pulledSettings.applyTo(cfg) }
+            }
+        }
+        logAudit("INFO", "Sinkron Cloud Berhasil", "Memulihkan $mergedCount sinyal & pengaturan dari Memori Cloud.")
+        return mergedCount
+    }
+
     fun testVoiceAlert(direction: SignalDirection) {
         notifier.testVoiceAlert(direction)
     }
@@ -1807,13 +1971,28 @@ class ZuhriRepository(
         effectiveSpread: Double,
         config: EngineConfig
     ): ResearchShadowResult {
-        val researchH1Raw = if (warmupH1Cache.size > h1.size) {
-            (warmupH1Cache + h1).associateBy { it.timestampMs }.values.sortedBy { it.timestampMs }
-        } else h1
-        val alignedH1Research = if (!calSkippedAnomaly && abs(calOffsetUsd) in 0.05..150.0) {
-            BasisCalibrator.applyOffset(researchH1Raw, calOffsetUsd)
-        } else researchH1Raw
-        val evalH1Research = BasisCalibrator.closedBarsOnly(alignedH1Research, 60L * 60_000L, nowMs)
+        val rhKey = ResearchH1CacheKey(
+            warmupSize = warmupH1Cache.size,
+            warmupLastTs = warmupH1Cache.lastOrNull()?.timestampMs ?: 0L,
+            liveSize = h1.size,
+            liveLastTs = h1.lastOrNull()?.timestampMs ?: 0L,
+            offsetCents = Math.round(calOffsetUsd * 100.0),
+            skippedAnomaly = calSkippedAnomaly
+        )
+        val evalH1Research = if (cachedResearchH1Key == rhKey && cachedResearchH1Merged.isNotEmpty()) {
+            cachedResearchH1Merged
+        } else {
+            val researchH1Raw = if (warmupH1Cache.size > h1.size) {
+                (warmupH1Cache + h1).associateBy { it.timestampMs }.values.sortedBy { it.timestampMs }
+            } else h1
+            val alignedH1Research = if (!calSkippedAnomaly && abs(calOffsetUsd) in 0.05..150.0) {
+                BasisCalibrator.applyOffset(researchH1Raw, calOffsetUsd)
+            } else researchH1Raw
+            BasisCalibrator.closedBarsOnly(alignedH1Research, 60L * 60_000L, nowMs).also {
+                cachedResearchH1Key = rhKey
+                cachedResearchH1Merged = it
+            }
+        }
         val spread = effectiveSpread.coerceAtLeast(0.10)
         val comm = config.commissionRtPerLot / config.contractSizeOz.coerceAtLeast(1.0)
         val v2 = if (shouldEval || cachedV2Signals.isEmpty()) {

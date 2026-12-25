@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.firebase.findActivity
 import com.example.ui.NavTab
 import com.example.ui.ZuhriViewModel
 import com.example.ui.screens.BlueprintSheet
@@ -95,6 +96,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Must execute before ViewModel initialization, setContent, or any Firebase call.
+        com.example.firebase.configureAppCheck(this, intent)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -139,6 +142,12 @@ private fun ZuhriTerminalRoot(viewModel: ZuhriViewModel) {
     val isRunningBacktest by viewModel.isRunningBacktest.collectAsStateWithLifecycle()
     val resonance by viewModel.resonanceMismatch.collectAsStateWithLifecycle()
     val aiInsight by viewModel.aiInsight.collectAsStateWithLifecycle()
+    val aiStreamState by viewModel.aiStreamState.collectAsStateWithLifecycle()
+    val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val authLoading by viewModel.authLoading.collectAsStateWithLifecycle()
+    val authError by viewModel.authError.collectAsStateWithLifecycle()
+    val cloudSyncState by viewModel.cloudSyncState.collectAsStateWithLifecycle()
+    val savedInsights by viewModel.savedInsights.collectAsStateWithLifecycle()
     val hypothesisHistory by viewModel.hypothesisHistory.collectAsStateWithLifecycle()
     val backtestPreset by viewModel.backtestPreset.collectAsStateWithLifecycle()
     val backtestUseAtrTrail by viewModel.backtestUseAtrTrail.collectAsStateWithLifecycle()
@@ -151,6 +160,9 @@ private fun ZuhriTerminalRoot(viewModel: ZuhriViewModel) {
     }
 
     LaunchedEffect(Unit) {
+        context.findActivity()?.let { act ->
+            viewModel.attemptAutoSignIn(act)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -246,6 +258,12 @@ private fun ZuhriTerminalRoot(viewModel: ZuhriViewModel) {
                             isRunningBacktest = isRunningBacktest,
                             resonance = resonance,
                             aiInsight = aiInsight,
+                            aiStreamState = aiStreamState,
+                            currentUser = currentUser,
+                            authLoading = authLoading,
+                            authError = authError,
+                            cloudSyncState = cloudSyncState,
+                            savedInsightsCount = savedInsights.size,
                             hypothesisHistory = hypothesisHistory,
                             viewModel = viewModel
                         )
@@ -326,6 +344,12 @@ private fun ZuhriTerminalRoot(viewModel: ZuhriViewModel) {
                         isRunningBacktest = isRunningBacktest,
                         resonance = resonance,
                         aiInsight = aiInsight,
+                        aiStreamState = aiStreamState,
+                        currentUser = currentUser,
+                        authLoading = authLoading,
+                        authError = authError,
+                        cloudSyncState = cloudSyncState,
+                        savedInsightsCount = savedInsights.size,
                         hypothesisHistory = hypothesisHistory,
                         viewModel = viewModel
                     )
@@ -430,9 +454,16 @@ private fun TabContentArea(
     isRunningBacktest: Boolean,
     resonance: com.example.core.ResonanceMismatchResult,
     aiInsight: com.example.data.ai.AiInsightResult?,
+    aiStreamState: com.example.data.ai.AiStreamState,
+    currentUser: com.example.firebase.AuthAccountInfo?,
+    authLoading: Boolean,
+    authError: String?,
+    cloudSyncState: com.example.data.cloud.CloudSyncState,
+    savedInsightsCount: Int,
     hypothesisHistory: List<com.example.core.BacktestHypothesisRecord>,
     viewModel: ZuhriViewModel
 ) {
+    val activityContext = LocalContext.current
     when (selectedTab) {
         NavTab.LIVE -> LiveScreen(
             snapshot = snapshot,
@@ -453,7 +484,19 @@ private fun TabContentArea(
             onRequestAiReview = viewModel::requestAiJournalReview,
             onRequestAiMacro = viewModel::requestAiMacroSummary,
             onDismissAiInsight = viewModel::dismissAiInsight,
-            brokerPriceOffsetUsd = config.brokerPriceOffsetUsd
+            brokerPriceOffsetUsd = config.brokerPriceOffsetUsd,
+            aiStreamState = aiStreamState,
+            isSignedIn = currentUser != null,
+            onAskCoach = { q ->
+                val recap = com.example.core.SignalRecapCalculator.compute(
+                    signals,
+                    com.example.core.RecapPeriod.DAYS_30,
+                    nowTickMs
+                )
+                viewModel.askAiCoach(q, recap)
+            },
+            onRequestOfflineReview = viewModel::requestOfflineJournalReview,
+            onSaveInsightToCloud = viewModel::saveCurrentAiInsightToCloud
         )
         NavTab.ENGINE -> EngineScreen(snapshot = snapshot)
         NavTab.CALC -> CalculatorScreen(
@@ -492,7 +535,19 @@ private fun TabContentArea(
             onExportAllCsv = viewModel::getAllSignalsForCsv,
             warmupM15Count = viewModel.warmupM15CacheSize(),
             warmupH1Count = viewModel.warmupH1CacheSize(),
-            onOpenBlueprint = { viewModel.setBlueprintSheetVisible(true) }
+            onOpenBlueprint = { viewModel.setBlueprintSheetVisible(true) },
+            currentUser = currentUser,
+            authLoading = authLoading,
+            authError = authError,
+            cloudSyncState = cloudSyncState,
+            savedInsightsCount = savedInsightsCount,
+            enginePerfTelemetry = viewModel.enginePerfTelemetry(),
+            onSignInGoogle = {
+                activityContext.findActivity()?.let { viewModel.signInWithGoogle(it) }
+            },
+            onSignOut = viewModel::signOut,
+            onPushCloud = viewModel::pushToCloud,
+            onPullCloud = viewModel::pullFromCloud
         )
     }
 }

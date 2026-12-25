@@ -1,6 +1,8 @@
 package com.example.ui
 
+import android.app.Activity
 import android.app.Application
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ZuhriApp
@@ -8,16 +10,12 @@ import com.example.core.AuditLogItem
 import com.example.core.BacktestEngine
 import com.example.core.BacktestHypothesisRecord
 import com.example.core.BacktestPreset
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 import com.example.core.BacktestReport
 import com.example.core.BasisCalibrator
-import com.example.core.HypothesisRegistryCodec
 import com.example.core.ChartTimeframe
 import com.example.core.EngineConfig
 import com.example.core.EngineSnapshot
+import com.example.core.HypothesisRegistryCodec
 import com.example.core.LotCalculationResult
 import com.example.core.MonteCarloResult
 import com.example.core.ResonanceMismatchResult
@@ -26,21 +24,38 @@ import com.example.core.SignalRecapSummary
 import com.example.core.SignalStatus
 import com.example.core.TradingSignal
 import com.example.core.ZfCoreEngine
-import com.example.data.ai.AiCompanionRepository
 import com.example.data.ai.AiInsightResult
+import com.example.data.ai.AiStreamState
+import com.example.data.ai.GeminiAiCompanionRepository
 import com.example.data.ai.OfflineDisciplineEvaluator
+import com.example.data.cloud.CloudAiInsightDoc
+import com.example.data.cloud.CloudSyncRepository
+import com.example.data.cloud.CloudSyncState
+import com.example.firebase.AuthAccountInfo
+import com.example.firebase.AuthManager
+import com.example.firebase.toAccountInfo
 import com.example.service.ZuhriSignalService
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 enum class NavTab(val label: String) {
     LIVE("Live"),
@@ -50,10 +65,15 @@ enum class NavTab(val label: String) {
     CONTROL("Kontrol")
 }
 
+private const val VM_TAG = "ZuhriViewModel"
+
 class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as ZuhriApp
     private val repo = app.repository
-    private val aiRepository: AiCompanionRepository = OfflineDisciplineEvaluator()
+    private val offlineAi = OfflineDisciplineEvaluator()
+    private val geminiAi = GeminiAiCompanionRepository()
+    private val authManager = AuthManager(app)
+    private val cloudSyncRepo = CloudSyncRepository(app)
 
     val snapshot: StateFlow<EngineSnapshot> = repo.snapshot
     val config: StateFlow<EngineConfig> = repo.configFlow.stateIn(
@@ -105,6 +125,34 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
     private val _aiInsight = MutableStateFlow<AiInsightResult?>(null)
     val aiInsight: StateFlow<AiInsightResult?> = _aiInsight.asStateFlow()
 
+    private val _aiStreamState = MutableStateFlow<AiStreamState>(AiStreamState.Idle)
+    val aiStreamState: StateFlow<AiStreamState> = _aiStreamState.asStateFlow()
+
+    private var aiJob: Job? = null
+
+    private val _currentUser = MutableStateFlow<AuthAccountInfo?>(null)
+    val currentUser: StateFlow<AuthAccountInfo?> = _currentUser.asStateFlow()
+
+    private val _authLoading = MutableStateFlow(false)
+    val authLoading: StateFlow<Boolean> = _authLoading.asStateFlow()
+
+    private val _authError = MutableStateFlow<String?>(null)
+    val authError: StateFlow<String?> = _authError.asStateFlow()
+
+    private val _cloudSyncState = MutableStateFlow<CloudSyncState>(CloudSyncState.Idle)
+    val cloudSyncState: StateFlow<CloudSyncState> = _cloudSyncState.asStateFlow()
+
+    private val _savedInsights = MutableStateFlow<List<CloudAiInsightDoc>>(emptyList())
+    val savedInsights: StateFlow<List<CloudAiInsightDoc>> = _savedInsights.asStateFlow()
+
+    private var insightsJob: Job? = null
+
+    private val authStateListener = FirebaseAuth.AuthStateListener { auth ->
+        val user = auth.currentUser?.toAccountInfo()
+        _currentUser.value = user
+        bindSavedInsightsListener(user?.uid)
+    }
+
     private val _hypothesisHistory = MutableStateFlow<List<BacktestHypothesisRecord>>(emptyList())
     val hypothesisHistory: StateFlow<List<BacktestHypothesisRecord>> = _hypothesisHistory.asStateFlow()
 
@@ -124,6 +172,14 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         repo.startEngineLoop()
+        runCatching {
+            Firebase.auth.addAuthStateListener(authStateListener)
+            val existing = Firebase.auth.currentUser?.toAccountInfo()
+            _currentUser.value = existing
+            bindSavedInsightsListener(existing?.uid)
+        }.onFailure { e ->
+            Log.w(VM_TAG, "Firebase Auth listener unavailable in current environment", e)
+        }
         viewModelScope.launch {
             while (true) {
                 _nowTickMs.value = System.currentTimeMillis()
@@ -142,6 +198,174 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
                 costDragR = 0.08,
                 iterations = 1000
             )
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        aiJob?.cancel()
+        insightsJob?.cancel()
+        runCatching { Firebase.auth.removeAuthStateListener(authStateListener) }
+    }
+
+    private fun bindSavedInsightsListener(uid: String?) {
+        insightsJob?.cancel()
+        insightsJob = null
+        if (uid.isNullOrBlank()) {
+            _savedInsights.value = emptyList()
+            return
+        }
+        insightsJob = viewModelScope.launch {
+            cloudSyncRepo.observeSavedInsights(uid)
+                .catch { e ->
+                    if (e is CancellationException) throw e
+                    Log.w(VM_TAG, "Failed observing saved cloud insights", e)
+                    _savedInsights.value = emptyList()
+                }
+                .collect { docs ->
+                    _savedInsights.value = docs
+                }
+        }
+    }
+
+    fun attemptAutoSignIn(activity: Activity) {
+        if (_currentUser.value != null || _authLoading.value) return
+        viewModelScope.launch {
+            authManager.attemptAutoSignIn(activity)
+                .onSuccess { account ->
+                    if (account != null) {
+                        _currentUser.value = account
+                        bindSavedInsightsListener(account.uid)
+                    }
+                }
+        }
+    }
+
+    fun signInWithGoogle(activity: Activity) {
+        if (_authLoading.value) return
+        _authLoading.value = true
+        _authError.value = null
+        viewModelScope.launch {
+            authManager.signInWithGoogle(activity)
+                .onSuccess { account ->
+                    _currentUser.value = account
+                    bindSavedInsightsListener(account.uid)
+                    cloudSyncRepo.upsertUserProfile(account.displayName)
+                }
+                .onFailure { err ->
+                    _authError.value = err.message ?: "Gagal masuk dengan Google."
+                }
+            _authLoading.value = false
+        }
+    }
+
+    fun signOut() {
+        if (_authLoading.value) return
+        _authLoading.value = true
+        _authError.value = null
+        viewModelScope.launch {
+            insightsJob?.cancel()
+            insightsJob = null
+            _savedInsights.value = emptyList()
+            authManager.signOut()
+                .onSuccess {
+                    _currentUser.value = null
+                    _cloudSyncState.value = CloudSyncState.Idle
+                }
+                .onFailure { err ->
+                    _authError.value = err.message ?: "Gagal keluar akun."
+                }
+            _authLoading.value = false
+        }
+    }
+
+    fun pushToCloud() {
+        val user = _currentUser.value
+        if (user == null) {
+            _cloudSyncState.value = CloudSyncState.Error("Silakan masuk dengan Google terlebih dahulu.")
+            return
+        }
+        if (_cloudSyncState.value is CloudSyncState.Syncing) return
+        _cloudSyncState.value = CloudSyncState.Syncing("Mengunggah sinyal & pengaturan ke Cloud...")
+        viewModelScope.launch {
+            val allSignals = withContext(Dispatchers.IO) {
+                runCatching { repo.getAllSignalsOnce() }.getOrDefault(signals.value)
+            }
+            val cfg = config.value
+            cloudSyncRepo.pushBackupToCloud(user.displayName, allSignals, cfg)
+                .onSuccess { count ->
+                    _cloudSyncState.value = CloudSyncState.Success(
+                        message = "Tersimpan ke Cloud ($count sinyal + pengaturan).",
+                        lastSyncMs = System.currentTimeMillis()
+                    )
+                }
+                .onFailure { err ->
+                    _cloudSyncState.value = CloudSyncState.Error(
+                        err.message ?: "Gagal mengunggah ke Cloud Firestore."
+                    )
+                }
+        }
+    }
+
+    fun pullFromCloud() {
+        val user = _currentUser.value
+        if (user == null) {
+            _cloudSyncState.value = CloudSyncState.Error("Silakan masuk dengan Google terlebih dahulu.")
+            return
+        }
+        if (_cloudSyncState.value is CloudSyncState.Syncing) return
+        _cloudSyncState.value = CloudSyncState.Syncing("Memulihkan data dari Cloud...")
+        viewModelScope.launch {
+            cloudSyncRepo.pullBackupFromCloud()
+                .onSuccess { pulled ->
+                    val merged = repo.mergeCloudBackup(pulled.signals, pulled.settings)
+                    val cfgNote = if (pulled.settings != null) " + pengaturan" else ""
+                    _cloudSyncState.value = CloudSyncState.Success(
+                        message = "Dipulihkan dari Cloud ($merged sinyal$cfgNote, ${pulled.insightsCount} arsip AI).",
+                        lastSyncMs = System.currentTimeMillis()
+                    )
+                }
+                .onFailure { err ->
+                    _cloudSyncState.value = CloudSyncState.Error(
+                        err.message ?: "Gagal mengambil data dari Cloud Firestore."
+                    )
+                }
+        }
+    }
+
+    fun saveCurrentAiInsightToCloud() {
+        val user = _currentUser.value
+        if (user == null) {
+            _cloudSyncState.value = CloudSyncState.Error("Masuk dengan Google di tab Kontrol untuk menyimpan analisis AI ke Cloud.")
+            return
+        }
+        val state = _aiStreamState.value as? AiStreamState.Success ?: return
+        viewModelScope.launch {
+            cloudSyncRepo.saveAiInsight(
+                kind = state.kind,
+                title = state.insight.title,
+                body = state.insight.body,
+                groundingStamp = state.insight.groundingStamp,
+                modelUsed = state.modelUsed
+            ).onSuccess {
+                _cloudSyncState.value = CloudSyncState.Success(
+                    message = "Analisis AI tersimpan ke Memori Cloud.",
+                    lastSyncMs = System.currentTimeMillis()
+                )
+            }.onFailure { err ->
+                _cloudSyncState.value = CloudSyncState.Error(
+                    err.message ?: "Gagal menyimpan analisis AI."
+                )
+            }
+        }
+    }
+
+    fun deleteSavedInsight(insightId: String) {
+        viewModelScope.launch {
+            cloudSyncRepo.deleteAiInsight(insightId)
+                .onFailure { err ->
+                    _cloudSyncState.value = CloudSyncState.Error(err.message ?: "Gagal menghapus arsip AI.")
+                }
         }
     }
 
@@ -252,19 +476,63 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun requestAiJournalReview(recap: SignalRecapSummary) {
-        viewModelScope.launch {
-            _aiInsight.value = aiRepository.reviewPerformance(recap)
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            geminiAi.reviewPerformanceStream(recap).collect { state ->
+                _aiStreamState.value = state
+                if (state is AiStreamState.Success) {
+                    _aiInsight.value = state.insight
+                }
+            }
         }
     }
 
     fun requestAiMacroSummary() {
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            geminiAi.summarizeMacroRiskStream(snapshot.value).collect { state ->
+                _aiStreamState.value = state
+                if (state is AiStreamState.Success) {
+                    _aiInsight.value = state.insight
+                }
+            }
+        }
+    }
+
+    fun askAiCoach(question: String, recap: SignalRecapSummary) {
+        aiJob?.cancel()
+        aiJob = viewModelScope.launch {
+            geminiAi.askCoachStream(question, snapshot.value, recap).collect { state ->
+                _aiStreamState.value = state
+                if (state is AiStreamState.Success) {
+                    _aiInsight.value = state.insight
+                }
+            }
+        }
+    }
+
+    fun requestOfflineJournalReview(recap: SignalRecapSummary) {
+        aiJob?.cancel()
         viewModelScope.launch {
-            _aiInsight.value = aiRepository.summarizeMacroRisk(snapshot.value)
+            val res = offlineAi.reviewPerformance(recap)
+            _aiInsight.value = res
+            _aiStreamState.value = AiStreamState.Idle
+        }
+    }
+
+    fun requestOfflineMacroSummary() {
+        aiJob?.cancel()
+        viewModelScope.launch {
+            val res = offlineAi.summarizeMacroRisk(snapshot.value)
+            _aiInsight.value = res
+            _aiStreamState.value = AiStreamState.Idle
         }
     }
 
     fun dismissAiInsight() {
+        aiJob?.cancel()
         _aiInsight.value = null
+        _aiStreamState.value = AiStreamState.Idle
     }
 
     fun computeLotPreview(
@@ -425,4 +693,6 @@ class ZuhriViewModel(application: Application) : AndroidViewModel(application) {
     fun warmupM15CacheSize(): Int = maxOf(app.repository.warmupM15Cache.size, snapshot.value.candlesM15.size)
 
     fun warmupH1CacheSize(): Int = maxOf(app.repository.warmupH1Cache.size, snapshot.value.candlesH1.size)
+
+    fun enginePerfTelemetry(): Triple<Long, Long, Long> = repo.performanceTelemetry()
 }
