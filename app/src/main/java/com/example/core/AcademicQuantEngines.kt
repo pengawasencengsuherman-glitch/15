@@ -723,13 +723,19 @@ object AllEnginesRecap {
                 val mult = if (applyVolScale && acc.name == AcademicQuantEngines.NAME_VOLTGT) volScale else 1.0
                 val sim = if (mult != 1.0) rawSim.copy(netR = rawSim.netR * mult, costR = rawSim.costR * mult) else rawSim
                 val exitIdx = min(sorted.lastIndex, entryBarIdx + sim.barsHeld)
-                if (sim.exitReason == "GAP_EXIT") gapClosedCount++
+                if (!isConsensus && sim.exitReason == "GAP_EXIT") gapClosedCount++
                 acc.add(sim, exitIdx, d)
                 costDragSum += sim.costR
                 costDragCnt++
                 if (sim.costR > 0.50) highCostTrades++
+                val seg = when {
+                    exitIdx <= splitIdx -> "IS"
+                    i >= splitIdx -> "OOS"
+                    else -> "STRADDLE"
+                }
                 if (isConsensus) {
-                    if (i < splitIdx) isAcc.add(sim, exitIdx, d) else oosAcc.add(sim, exitIdx, d)
+                    if (seg == "IS") isAcc.add(sim, exitIdx, d)
+                    if (seg == "OOS") oosAcc.add(sim, exitIdx, d)
                 }
                 if (tradeLog.size < BacktestEngine.MAX_TRADE_LOG) {
                     val sl = if (d > 0) entryOpen - risk else entryOpen + risk
@@ -737,7 +743,7 @@ object AllEnginesRecap {
                     tradeLog.add(
                         BacktestTradeRecord(
                             engineName = acc.name,
-                            segment = if (i < splitIdx) "IS" else "OOS",
+                            segment = seg,
                             openTsMs = entryBar.timestampMs,
                             closeTsMs = sorted[exitIdx].timestampMs,
                             direction = if (d > 0) "BUY" else "SELL",

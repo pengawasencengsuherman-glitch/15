@@ -228,8 +228,8 @@ object Indicators {
 
     fun asianSessionRange(candles: List<Candle>): Pair<Double, Double> {
         val asian = candles.takeLast(96).filter { MarketSessionClock.isInAsianSession(it.timestampMs) }
-        val source = if (asian.size >= 4) asian.takeLast(28) else candles.takeLast(24)
-        if (source.isEmpty()) return 0.0 to 0.0
+        if (asian.size < 4) return 0.0 to 0.0
+        val source = asian.takeLast(28)
         return source.maxOf { it.high } to source.minOf { it.low }
     }
 

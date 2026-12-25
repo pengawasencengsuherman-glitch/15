@@ -224,8 +224,12 @@ object BasisCalibrator {
             ?: chrono?.takeIf { it.isActionable }?.tp1Price
             ?: relVal?.takeIf { it.isActionable }?.tp1Price
             ?: entropy?.takeIf { it.isActionable }?.tp1Price
+        val refCostUsd = (snapshot.quote?.spreadPrice ?: snapshot.indicators.medianSpreadSameHour)
+            .takeIf { it.isFinite() }?.coerceAtLeast(0.0) ?: 0.0
         val refRr = main?.netRr
-            ?: consensusGeometry?.takeIf { it.slDistance > 0.0 }?.let { it.tp1Distance / it.slDistance }
+            ?: consensusGeometry?.takeIf { it.slDistance > 0.0 }?.let {
+                ((it.tp1Distance - refCostUsd) / (it.slDistance + refCostUsd)).coerceAtLeast(0.0)
+            }
             ?: apex?.takeIf { it.isActionable }?.netRr
             ?: strat?.takeIf { it.isActionable }?.netRr
             ?: pulse?.takeIf { it.isActionable }?.netRr

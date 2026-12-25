@@ -11,7 +11,9 @@ import com.example.core.DualEngineConfluence
 import com.example.core.EngineSnapshot
 import com.example.core.EntropyKalmanEngine
 import com.example.core.FeedSource
+import com.example.core.AllEnginesRecap
 import com.example.core.GlobalSafetyCheck
+import com.example.core.Indicators
 import com.example.core.LiveQuote
 import com.example.core.MacroSnapshot
 import com.example.core.MarketGuards
@@ -19,9 +21,11 @@ import com.example.core.MarketRegime
 import com.example.core.MarketSession
 import com.example.core.PlaybookType
 import com.example.core.PulseVolSignal
+import com.example.core.RecapPeriod
 import com.example.core.RelValSpreadEngine
 import com.example.core.SignalAutoResolver
 import com.example.core.SignalDirection
+import com.example.core.SignalRecapCalculator
 import com.example.core.SignalStatus
 import com.example.core.SimpleActionVerdict
 import com.example.core.SmtDivergenceState
@@ -83,7 +87,7 @@ class FinalAuditParityTest {
         assertEquals(3600.1, card.entryPrice ?: 0.0, 1e-6)
         assertEquals(3592.1, card.stopLoss ?: 0.0, 1e-6)
         assertEquals(3614.1, card.takeProfit ?: 0.0, 1e-6)
-        assertEquals(14.0 / 8.0, card.netRr ?: 0.0, 1e-6)
+        assertEquals((14.0 - 0.2) / (8.0 + 0.2), card.netRr ?: 0.0, 1e-6)
     }
 
     @Test
@@ -271,4 +275,152 @@ class FinalAuditParityTest {
         val deadSigs = AcademicQuantEngines.evaluateLatest(flatBars)
         assertTrue("Dead flat market must stay non-actionable", deadSigs.none { it.isActionable })
     }
+
+    @Test
+    fun globalAlertSafety_failsClosedWhenQuoteMissingOrStale() {
+        val missing = MarketGuards.evaluateGlobalAlertSafety(
+            session = MarketSession.LONDON_KILLZONE,
+            minutesToHighImpactNews = null,
+            spreadPrice = 0.25,
+            atrM5 = 2.0,
+            systemState = SystemState.ACTIVE,
+            stressTier = StressTier.NORMAL,
+            staleTickSec = 0.0,
+            maxStaleSec = 15.0,
+            quoteMissing = true
+        )
+        assertFalse("Missing quote must block new confluence alerts", missing.isSafeForConfluenceAlert)
+
+        val stale = MarketGuards.evaluateGlobalAlertSafety(
+            session = MarketSession.LONDON_KILLZONE,
+            minutesToHighImpactNews = null,
+            spreadPrice = 0.25,
+            atrM5 = 2.0,
+            systemState = SystemState.PAUSED_GATE,
+            stressTier = StressTier.NORMAL,
+            staleTickSec = 42.0,
+            maxStaleSec = 15.0,
+            quoteMissing = false
+        )
+        assertFalse("Stale feed tick must block new confluence alerts", stale.isSafeForConfluenceAlert)
+    }
+
+    @Test
+    fun indicators_asianSessionRangeReturnsZeroWithoutAsianBars() {
+        // 2026-12-23T14:00:00Z..19:45:00Z -> purely NY/London midday, zero UTC 00:00-06:59 bars
+        val startMs = 1_798_034_400_000L
+        val nonAsianBars = (0 until 24).map { i ->
+            Candle(startMs + i * 15L * 60_000L, 3600.0, 3610.0, 3595.0, 3605.0, 100.0)
+        }
+        val (hi, lo) = Indicators.asianSessionRange(nonAsianBars)
+        assertEquals(0.0, hi, 1e-9)
+        assertEquals(0.0, lo, 1e-9)
+    }
+
+    @Test
+    fun signalRecapAndAdaptiveTracker_preserveBreakevenFrictionCosts() {
+        val baseTs = 1_766_400_000_000L
+        fun sig(key: String, status: SignalStatus, r: Double) = TradingSignal(
+            idempotencyKey = key,
+            timestampMs = baseTs,
+            expiresAtMs = baseTs + 3_600_000L,
+            playbook = PlaybookType.A_TREND,
+            direction = SignalDirection.BUY,
+            entryPrice = 3000.0,
+            stopLoss = 2990.0,
+            tp1Price = 3020.0,
+            tp2Price = 3030.0,
+            netRr = 1.9,
+            grossRr = 2.0,
+            suggestedLots = 0.01,
+            riskPctUsed = 0.5,
+            atrM15 = 5.0,
+            spreadAtSignal = 0.30,
+            sRawAtSignal = 1.0,
+            sNormAtSignal = 0.2,
+            regime = MarketRegime.TRENDING,
+            session = MarketSession.LONDON_KILLZONE,
+            htfBias = "BULLISH",
+            smtState = SmtDivergenceState.NONE,
+            status = status,
+            realizedR = r,
+            rationale = "BE cost test"
+        )
+        val recap = SignalRecapCalculator.compute(
+            signals = listOf(
+                sig("W1", SignalStatus.WIN, 1.80),
+                sig("L1", SignalStatus.LOSS, -1.00),
+                sig("BE1", SignalStatus.BREAKEVEN, -0.20)
+            ),
+            period = RecapPeriod.ALL,
+            nowMs = baseTs + 10_000L
+        )
+        // Expected PF = 1.80 / (1.00 + 0.20) = 1.50 (NOT 1.80 / 1.00 = 1.80!)
+        assertEquals(1.50, recap.profitFactor, 1e-6)
+
+        val updated = AdaptiveWeightTracker.recordOutcome(
+            current = AdaptiveWeightTracker.emptyMap(),
+            participatingEngines = setOf("ZF"),
+            realizedR = -0.04
+        )
+        assertEquals(1, updated["ZF"]?.breakevens)
+        assertEquals(-0.04, updated["ZF"]?.netR ?: 0.0, 1e-9)
+    }
+
+    @Test
+    fun basisCalibrator_deductsSpreadCostInConsensusNetRr() {
+        val ts = 1_766_400_000_000L
+        val q = LiveQuote(
+            bid = 2999.75,
+            ask = 3000.25,
+            mid = 3000.0,
+            spreadPrice = 0.50,
+            quoteTimestampMs = ts,
+            receivedAtMs = ts,
+            source = FeedSource.SWISSQUOTE_BBO
+        )
+        val apex = ApexQuantSignal("APX-1", ts, ApexDirection.BUY, 80, 3000.0, 2990.0, 3020.0, 3030.0, 1.90, true, true, 0.5, 0.4, 0.8, 70.0, 0.4, emptyList(), "Buy", true)
+        val strat = StratStructSignal("STR-1", ts, ApexDirection.BUY, 78, 3000.0, 2990.0, 3020.0, 3030.0, 1.90, "BOS", "BULL", 0.5, 55.0, 48.0, "BULL", emptyList(), "Buy", true)
+        val conf = DualEngineConfluence.compare(
+            mainSignal = null,
+            mainHtfBias = "BULLISH",
+            companion = apex,
+            thirdEngine = strat
+        )
+        val card = BasisCalibrator.buildSimpleVerdict(
+            EngineSnapshot(
+                quote = q,
+                globalSafety = GlobalSafetyCheck(true, null),
+                apexSignal = apex,
+                stratSignal = strat,
+                confluence = conf
+            )
+        )
+        // Gross RR is 20 / 10 = 2.00; with $0.50 spread -> (20 - 0.5) / (10 + 0.5) = 1.8571
+        assertNotNull(card.netRr)
+        assertEquals(19.5 / 10.5, card.netRr ?: 0.0, 1e-4)
+        assertTrue((card.netRr ?: 99.0) < 2.0)
+    }
+
+    @Test
+    fun allEnginesRecap_v3SplitsStrictlyWithoutIsOosLeakage() {
+        val baseTs = 1_760_000_000_000L
+        val bars = (0 until 420).map { i ->
+            val trend = i * 0.45
+            val wave = kotlin.math.sin(i * 0.18) * 3.0
+            val p = 3200.0 + trend + wave
+            Candle(baseTs + i * 3_600_000L, p - 0.6, p + 2.2, p - 2.0, p + 0.8, 120.0)
+        }
+        val report = AllEnginesRecap.runAcademic(bars, useAtrTrail = false)
+        val startIdx = AcademicQuantEngines.MIN_WARMUP_BARS
+        val endIdx = bars.size - 2
+        val splitIdx = startIdx + ((endIdx - startIdx) * 60) / 100
+        val splitTs = bars[splitIdx].timestampMs
+        val leaked = report.trades.filter {
+            (it.segment == "IS" && it.closeTsMs > splitTs) ||
+                (it.segment == "OOS" && it.openTsMs < splitTs)
+        }
+        assertTrue("No IS trade may close after splitTs and no OOS trade may open before splitTs", leaked.isEmpty())
+    }
 }
+

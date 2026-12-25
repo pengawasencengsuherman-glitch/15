@@ -198,7 +198,10 @@ object MarketGuards {
         minSlPct: Double = 0.0,
         onlyPrimeSessions: Boolean = false,
         epochMs: Long? = null,
-        blockNyOpenWhipsaw: Boolean = false
+        blockNyOpenWhipsaw: Boolean = false,
+        staleTickSec: Double = 0.0,
+        maxStaleSec: Double = 20.0,
+        quoteMissing: Boolean = false
     ): GlobalSafetyCheck {
         val slPct = if (
             minSlPct > 0.0 &&
@@ -210,8 +213,13 @@ object MarketGuards {
         } else null
 
         val inNyWhipsaw = blockNyOpenWhipsaw && epochMs != null && MarketSessionClock.isNyOpenWhipsawWindow(epochMs)
+        val safeMaxStale = maxStaleSec.coerceAtLeast(1.0)
 
         return when {
+            quoteMissing ->
+                GlobalSafetyCheck(false, "Feed harga offline/kosong — alert baru ditahan (fail-closed).")
+            !staleTickSec.isFinite() || staleTickSec > safeMaxStale ->
+                GlobalSafetyCheck(false, String.format(Locale.US, "Feed harga basi (%.0f dtk > %.0f dtk) — alert baru ditahan.", staleTickSec, safeMaxStale))
             session == MarketSession.WEEKEND_STANDBY ->
                 GlobalSafetyCheck(false, "Pasar tutup akhir pekan (Standby 24/5).")
             session == MarketSession.ROLLOVER_BLACKOUT ->

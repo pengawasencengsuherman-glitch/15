@@ -1267,6 +1267,7 @@ class ZuhriRepository(
                 entropySignal = entropySignal
             )
 
+            val maxStaleAllowedSec = max(ZfCoreEngine.MAX_STALE_TICK_SEC, config.pollingIntervalSec * 2.5)
             val globalSafety = MarketGuards.evaluateGlobalAlertSafety(
                 session = session,
                 minutesToHighImpactNews = minsToNews,
@@ -1279,7 +1280,10 @@ class ZuhriRepository(
                 minSlPct = config.minStopFloorPct,
                 onlyPrimeSessions = config.onlyPrimeSessionsAlert,
                 epochMs = nowMs,
-                blockNyOpenWhipsaw = config.blockNyOpenWhipsaw
+                blockNyOpenWhipsaw = config.blockNyOpenWhipsaw,
+                staleTickSec = staleSec,
+                maxStaleSec = maxStaleAllowedSec,
+                quoteMissing = (effectiveQuote == null)
             )
 
             val pullbackZone = if (refDir != null && refEntry != null && refSl != null) {
@@ -1336,7 +1340,10 @@ class ZuhriRepository(
                         seventhEngine = vortexSignal,
                         eighthEngine = chronoSignal,
                         ninthEngine = relValSignal,
-                        tenthEngine = entropySignal
+                        tenthEngine = entropySignal,
+                        overrideEntry = refEntry,
+                        overrideSl = refSl,
+                        overrideTp1 = refTp1
                     )
                 }
                 if (config.voiceAlertOnConfluence && !isQuietNow) {

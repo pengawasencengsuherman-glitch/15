@@ -135,6 +135,7 @@ object SignalRecapCalculator {
                 }
                 SignalStatus.BREAKEVEN -> {
                     breakevens++
+                    if (r >= 0.0) sumWinR += r else sumLossR += abs(r)
                     curWinStreak = 0
                     curLossStreak = 0
                 }

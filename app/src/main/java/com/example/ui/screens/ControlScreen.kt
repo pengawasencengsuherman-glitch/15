@@ -1438,7 +1438,12 @@ internal fun writeTempExportFile(context: Context, fileName: String, content: St
     }
     val safeName = File(fileName).name
     val target = File(dir, safeName)
-    target.writeText(content, Charsets.UTF_8)
+    val tmp = File(dir, "$safeName.tmp")
+    tmp.writeText(content, Charsets.UTF_8)
+    if (!tmp.renameTo(target)) {
+        target.writeText(content, Charsets.UTF_8)
+        tmp.delete()
+    }
     target
 }
 

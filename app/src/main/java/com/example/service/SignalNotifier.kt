@@ -175,7 +175,10 @@ class SignalNotifier(private val context: Context) {
         seventhEngine: VortexMicroSignal? = null,
         eighthEngine: ChronoFixSignal? = null,
         ninthEngine: RelValSpreadSignal? = null,
-        tenthEngine: EntropyKalmanSignal? = null
+        tenthEngine: EntropyKalmanSignal? = null,
+        overrideEntry: Double? = null,
+        overrideSl: Double? = null,
+        overrideTp1: Double? = null
     ) {
         if (!canPostNotifications()) return
         val dir = comparison.direction?.label
@@ -190,7 +193,11 @@ class SignalNotifier(private val context: Context) {
             ?: ninthEngine?.direction?.label
             ?: tenthEngine?.direction?.label
             ?: return
-        val rawEntry = mainSignal?.entryPrice
+        val hasConsensusOverride = overrideEntry != null && overrideEntry.isFinite() &&
+            overrideSl != null && overrideSl.isFinite() &&
+            overrideTp1 != null && overrideTp1.isFinite()
+        val rawEntry = (if (hasConsensusOverride) overrideEntry else null)
+            ?: mainSignal?.entryPrice
             ?: companion?.takeIf { it.isActionable }?.entryPrice
             ?: thirdEngine?.takeIf { it.isActionable }?.entryPrice
             ?: fourthEngine?.takeIf { it.isActionable }?.entryPrice
@@ -199,7 +206,8 @@ class SignalNotifier(private val context: Context) {
             ?: eighthEngine?.takeIf { it.isActionable }?.entryPrice
             ?: ninthEngine?.takeIf { it.isActionable }?.entryPrice
             ?: tenthEngine?.takeIf { it.isActionable }?.entryPrice ?: return
-        val rawSl = mainSignal?.stopLoss
+        val rawSl = (if (hasConsensusOverride) overrideSl else null)
+            ?: mainSignal?.stopLoss
             ?: companion?.takeIf { it.isActionable }?.stopLoss
             ?: thirdEngine?.takeIf { it.isActionable }?.stopLoss
             ?: fourthEngine?.takeIf { it.isActionable }?.stopLoss
@@ -208,7 +216,8 @@ class SignalNotifier(private val context: Context) {
             ?: eighthEngine?.takeIf { it.isActionable }?.stopLoss
             ?: ninthEngine?.takeIf { it.isActionable }?.stopLoss
             ?: tenthEngine?.takeIf { it.isActionable }?.stopLoss ?: return
-        val rawTp1 = mainSignal?.tp1Price
+        val rawTp1 = (if (hasConsensusOverride) overrideTp1 else null)
+            ?: mainSignal?.tp1Price
             ?: companion?.takeIf { it.isActionable }?.tp1Price
             ?: thirdEngine?.takeIf { it.isActionable }?.tp1Price
             ?: fourthEngine?.takeIf { it.isActionable }?.tp1Price

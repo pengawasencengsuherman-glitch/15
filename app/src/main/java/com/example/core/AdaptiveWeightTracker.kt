@@ -54,7 +54,7 @@ object AdaptiveWeightTracker {
                 next[id] = when {
                     realizedR > 0.05 -> old.copy(wins = old.wins + 1, netR = old.netR + realizedR)
                     realizedR < -0.05 -> old.copy(losses = old.losses + 1, netR = old.netR + realizedR)
-                    else -> old.copy(breakevens = old.breakevens + 1)
+                    else -> old.copy(breakevens = old.breakevens + 1, netR = old.netR + realizedR)
                 }
             }
         }
