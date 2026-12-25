@@ -1,9 +1,19 @@
 package com.example
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
+import android.util.TypedValue
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -96,17 +106,69 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // Must execute before ViewModel initialization, setContent, or any Firebase call.
-        com.example.firebase.configureAppCheck(this, intent)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-        )
-        setContent {
-            ZuhriTheme {
-                ZuhriTerminalRoot(viewModel = viewModel)
+        try {
+            // Must execute before ViewModel initialization, setContent, or any Firebase call.
+            com.example.firebase.configureAppCheck(this, intent)
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+                navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+            )
+            val vm = viewModel
+            setContent {
+                ZuhriTheme {
+                    ZuhriTerminalRoot(viewModel = vm)
+                }
+            }
+        } catch (t: Throwable) {
+            Log.e("MainActivity", "Fatal startup error", t)
+            com.example.core.AppHealthMonitor.recordCrash(t, "MainActivity.onCreate")
+            showEmergencyErrorView(t)
+        }
+    }
+
+    private fun showEmergencyErrorView(error: Throwable) {
+        val report = buildString {
+            appendLine("Zuhri XAU V3 gagal membuka layar utama.")
+            appendLine("Perangkat: ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE}, API ${Build.VERSION.SDK_INT})")
+            appendLine("Error: ${error::class.java.name}: ${error.message.orEmpty()}")
+            appendLine()
+            appendLine(Log.getStackTraceString(error).take(3500))
+        }
+        val pad = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP, 20f, resources.displayMetrics
+        ).toInt()
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(android.graphics.Color.parseColor("#07090D"))
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad * 2, pad, pad)
+        }
+        val title = TextView(this).apply {
+            text = "Diagnostik Startup — Zuhri XAU V3"
+            setTextColor(android.graphics.Color.parseColor("#E5B54D"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        }
+        val copyBtn = Button(this).apply {
+            text = "Salin Detail Error"
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                cm?.setPrimaryClip(ClipData.newPlainText("zuhri_crash", report))
+                Toast.makeText(this@MainActivity, "Detail error disalin.", Toast.LENGTH_SHORT).show()
             }
         }
+        val body = TextView(this).apply {
+            text = report
+            setTextColor(android.graphics.Color.parseColor("#E6EAF2"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setTextIsSelectable(true)
+            setPadding(0, pad / 2, 0, 0)
+        }
+        container.addView(title)
+        container.addView(copyBtn)
+        container.addView(body)
+        scroll.addView(container)
+        setContentView(scroll)
     }
 }
 
@@ -160,9 +222,6 @@ private fun ZuhriTerminalRoot(viewModel: ZuhriViewModel) {
     }
 
     LaunchedEffect(Unit) {
-        context.findActivity()?.let { act ->
-            viewModel.attemptAutoSignIn(act)
-        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -175,6 +234,11 @@ private fun ZuhriTerminalRoot(viewModel: ZuhriViewModel) {
             }
         } else {
             viewModel.startServiceIfConfigured()
+        }
+        // Delay silent Google Credential Manager check so it never competes with permission dialogs on OEM ROMs (e.g. Vivo).
+        kotlinx.coroutines.delay(1500L)
+        context.findActivity()?.let { act ->
+            runCatching { viewModel.attemptAutoSignIn(act) }
         }
     }
 

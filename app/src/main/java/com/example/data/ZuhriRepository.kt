@@ -279,42 +279,49 @@ class ZuhriRepository(
             }
         }
         initJob = scope.launch {
-            recomputeMutex.withLock {
-                loadVaultHistoryLocked()
-                val (w, l, r) = runCatching { settingsStore.loadShadowStats() }.getOrDefault(Triple(0, 0, 0.0))
-                shadowWins = w
-                shadowLosses = l
-                shadowNetR = r
-                val weightsJson = runCatching { settingsStore.loadAdaptiveWeightsJson() }.getOrNull()
-                val loadedWeights = AdaptiveWeightTracker.deserialize(weightsJson)
-                if (loadedWeights.isNotEmpty()) {
-                    adaptiveStats = loadedWeights
-                }
-                val loadedBe = runCatching { settingsStore.loadBeProtectedKeys() }.getOrDefault(emptySet())
-                beProtectedKeys.clear()
-                beProtectedKeys.addAll(loadedBe)
+            try {
+                recomputeMutex.withLock {
+                    loadVaultHistoryLocked()
+                    val (w, l, r) = runCatching { settingsStore.loadShadowStats() }.getOrDefault(Triple(0, 0, 0.0))
+                    shadowWins = w
+                    shadowLosses = l
+                    shadowNetR = r
+                    val weightsJson = runCatching { settingsStore.loadAdaptiveWeightsJson() }.getOrNull()
+                    val loadedWeights = AdaptiveWeightTracker.deserialize(weightsJson)
+                    if (loadedWeights.isNotEmpty()) {
+                        adaptiveStats = loadedWeights
+                    }
+                    val loadedBe = runCatching { settingsStore.loadBeProtectedKeys() }.getOrDefault(emptySet())
+                    beProtectedKeys.clear()
+                    beProtectedKeys.addAll(loadedBe)
 
-                val runtime = RuntimeStateCodec.decode(runCatching { settingsStore.loadRuntimeStateJson() }.getOrNull())
-                activeShadows.clear()
-                activeShadows.addAll(runtime.activeShadows)
-                lastNotifiedConfluenceKey = runtime.lastNotifiedConfluenceKey
-                lastConfluenceAlertAtMs = runtime.lastConfluenceAlertAtMs
-                lastConfluenceAlertDir = runtime.lastConfluenceAlertDir
-                lastMilestoneTp1Key = runtime.lastMilestoneTp1Key
-                lastMilestoneSlKey = runtime.lastMilestoneSlKey
-                lastMilestoneBeKey = runtime.lastMilestoneBeKey
-                synchronized(rollingSpreadSamples) {
-                    rollingSpreadSamples.clear()
-                    runtime.rollingSpreads.forEach { rollingSpreadSamples.addLast(it) }
-                }
-                rangingZDriftSamples.clear()
-                runtime.rangingZDrifts.forEach { rangingZDriftSamples.addLast(it) }
-                entryEquityMap.clear()
-                entryEquityMap.putAll(runtime.entryEquityMap)
-                appliedPnlMap.clear()
-                appliedPnlMap.putAll(runtime.appliedPnlMap)
+                    val runtime = RuntimeStateCodec.decode(runCatching { settingsStore.loadRuntimeStateJson() }.getOrNull())
+                    activeShadows.clear()
+                    activeShadows.addAll(runtime.activeShadows)
+                    lastNotifiedConfluenceKey = runtime.lastNotifiedConfluenceKey
+                    lastConfluenceAlertAtMs = runtime.lastConfluenceAlertAtMs
+                    lastConfluenceAlertDir = runtime.lastConfluenceAlertDir
+                    lastMilestoneTp1Key = runtime.lastMilestoneTp1Key
+                    lastMilestoneSlKey = runtime.lastMilestoneSlKey
+                    lastMilestoneBeKey = runtime.lastMilestoneBeKey
+                    synchronized(rollingSpreadSamples) {
+                        rollingSpreadSamples.clear()
+                        runtime.rollingSpreads.forEach { rollingSpreadSamples.addLast(it) }
+                    }
+                    rangingZDriftSamples.clear()
+                    runtime.rangingZDrifts.forEach { rangingZDriftSamples.addLast(it) }
+                    entryEquityMap.clear()
+                    entryEquityMap.putAll(runtime.entryEquityMap)
+                    appliedPnlMap.clear()
+                    appliedPnlMap.putAll(runtime.appliedPnlMap)
 
-                loadWarmupCachesFromDisk()
+                    loadWarmupCachesFromDisk()
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                AppHealthMonitor.recordCrash(t, "ZuhriRepository.init")
+                _snapshot.update { it.copy(lastError = "Init cache terganggu: ${t.message ?: t::class.java.simpleName}") }
             }
         }
     }

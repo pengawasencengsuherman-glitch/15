@@ -29,8 +29,16 @@
 # Preserve Kotlin Metadata for Compose/Room/coroutines compatibility
 -keep class kotlin.Metadata { *; }
 
-# Preserve generic signatures and annotations for Firestore reflection & @DocumentId/@ServerTimestamp/@IgnoreExtraProperties
--keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*
+# Preserve generic signatures, annotations, and exceptions for Firestore/Firebase/R8 Full Mode reflection
+-keepattributes Signature,InnerClasses,EnclosingMethod,*Annotation*,Exceptions
+
+# Explicit keep for app entrypoints and AndroidViewModel reflective constructor
+-keep class com.example.ZuhriApp { *; }
+-keep class com.example.MainActivity { *; }
+-keep class com.example.ui.ZuhriViewModel {
+    public <init>(android.app.Application);
+}
+-keep class com.example.service.** { *; }
 
 # Firestore data models deserialized reflectively via DocumentSnapshot.toObject()
 -keep class com.example.data.cloud.** { *; }
@@ -41,12 +49,19 @@
     <methods>;
 }
 
-# Preserve Firebase/Credential Manager helpers & callbacks
+# Preserve Firebase/Credential Manager helpers & SDK startup/App Check reflection
 -keep class com.example.firebase.** { *; }
+-keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.firebase.components.** { *; }
+-keep class com.google.firebase.provider.** { *; }
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class androidx.datastore.preferences.** { *; }
 
 # Suppress harmless optional-dependency warnings in Firebase, Credential Manager, and Google ID
 -dontwarn com.google.firebase.**
 -dontwarn androidx.credentials.**
 -dontwarn com.google.android.libraries.identity.googleid.**
 -dontwarn com.google.android.gms.**
+
 

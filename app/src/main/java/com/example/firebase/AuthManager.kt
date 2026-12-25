@@ -82,12 +82,12 @@ class AuthManager(private val appContext: Context) {
     }
 
     suspend fun attemptAutoSignIn(activity: Activity): Result<AuthAccountInfo?> {
-        if (Firebase.auth.currentUser != null) {
-            return Result.success(Firebase.auth.currentUser?.toAccountInfo())
-        }
-        val webClientId = webClientIdOrNull()
-            ?: return Result.success(null)
         return try {
+            if (Firebase.auth.currentUser != null) {
+                return Result.success(Firebase.auth.currentUser?.toAccountInfo())
+            }
+            val webClientId = webClientIdOrNull()
+                ?: return Result.success(null)
             val googleIdOption = GetGoogleIdOption.Builder()
                 .setServerClientId(webClientId)
                 .setFilterByAuthorizedAccounts(true)
@@ -106,8 +106,8 @@ class AuthManager(private val appContext: Context) {
         } catch (e: GetCredentialCancellationException) {
             Log.w(TAG, "Auto sign-in cancelled by user", e)
             Result.success(null)
-        } catch (e: Exception) {
-            Log.w(TAG, "Silent auto sign-in unavailable", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Silent auto sign-in unavailable", t)
             Result.success(null)
         }
     }
