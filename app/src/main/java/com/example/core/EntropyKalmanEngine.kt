@@ -487,8 +487,18 @@ object EntropyKalmanEngine {
             if (rsCnt > 0) {
                 val avgRs = rsSum / rsCnt
                 if (avgRs > 0.0 && avgRs.isFinite()) {
+                    // Anis-Lloyd (1976) exact expected E[R/S(n)] for IID Gaussian returns:
+                    // removes the +0.095 small-sample upward bias on scales [8, 12, 16, 24, 48].
+                    val expectedAl = when (scale) {
+                        8 -> 2.624596
+                        12 -> 3.386375
+                        16 -> 4.035531
+                        24 -> 5.133701
+                        48 -> 7.636337
+                        else -> sqrt(kotlin.math.PI * scale / 2.0)
+                    }
                     logX.add(ln(scale.toDouble()))
-                    logY.add(ln(avgRs))
+                    logY.add(ln(avgRs / expectedAl) + 0.5 * ln(scale.toDouble()))
                 }
             }
         }

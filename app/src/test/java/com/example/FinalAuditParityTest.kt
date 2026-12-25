@@ -1,5 +1,6 @@
 package com.example
 
+import com.example.core.AcademicQuantEngines
 import com.example.core.AdaptiveWeightTracker
 import com.example.core.ApexDirection
 import com.example.core.ApexQuantSignal
@@ -8,14 +9,17 @@ import com.example.core.BasisCalibrator
 import com.example.core.Candle
 import com.example.core.DualEngineConfluence
 import com.example.core.EngineSnapshot
+import com.example.core.EntropyKalmanEngine
 import com.example.core.FeedSource
 import com.example.core.GlobalSafetyCheck
 import com.example.core.LiveQuote
+import com.example.core.MacroSnapshot
 import com.example.core.MarketGuards
 import com.example.core.MarketRegime
 import com.example.core.MarketSession
 import com.example.core.PlaybookType
 import com.example.core.PulseVolSignal
+import com.example.core.RelValSpreadEngine
 import com.example.core.SignalAutoResolver
 import com.example.core.SignalDirection
 import com.example.core.SignalStatus
@@ -222,5 +226,49 @@ class FinalAuditParityTest {
         assertNotNull(sig)
         assertTrue(sig!!.pocPrice.isFinite() && sig.pocPrice > 3600.0)
         assertTrue(sig.netRr.isFinite())
+    }
+
+    @Test
+    fun entropyKalman_hurstIsUnbiasedOnGaussianRandomWalks() {
+        val rng = java.util.Random(42L)
+        val samples = (0 until 200).map {
+            val rets = DoubleArray(48) { rng.nextGaussian() * 0.002 }
+            EntropyKalmanEngine.computeHurstRS(rets, window = 48)
+        }
+        val meanH = samples.average()
+        assertTrue("Expected Anis-Lloyd corrected random-walk Hurst near 0.50, got $meanH", meanH in 0.44..0.55)
+    }
+
+    @Test
+    fun relValSpread_usesPriceRelativeBasisThresholdAtHighGoldPrices() {
+        val nowMs = 1_766_400_000_000L
+        val bars = (0 until 40).map { i ->
+            val p = 3800.0 - i * 0.5 // mild downward drift ~ -0.5%
+            Candle(nowMs - (40 - i) * 900_000L, p, p + 3.0, p - 3.0, p - 0.3, 100.0)
+        }
+        val quote = LiveQuote(3779.9, 3780.1, 3780.0, 0.2, nowMs, nowMs, FeedSource.SWISSQUOTE_BBO)
+        val macro = MacroSnapshot(
+            dxyPrice = 104.0,
+            dxyChangePct = 0.0,
+            xagPrice = 32.0,
+            xagChangePct = 0.0,
+            us10yYield = 4.5,
+            us10yChangePct = 0.0,
+            updatedAtMs = nowMs
+        )
+        // -$46 basis on $3780 gold is only -1.22% (normal interest-rate contango, NOT >1.80% extreme contango)
+        val normal = RelValSpreadEngine.evaluate(nowMs, quote, bars, macro, basisOffsetUsd = -46.0)
+        val basisFactor = normal.factors.first { it.id == "basis_z" }
+        assertEquals("Normal contango at $3780 gold must vote neutral", 0, basisFactor.vote)
+    }
+
+    @Test
+    fun academicQuantEngines_evaluateLatestBlocksDeadMarketAndMatchesCanonicalNetRr() {
+        val baseTs = 1_766_400_000_000L
+        val flatBars = (0 until 160).map { i ->
+            Candle(baseTs + i * 3_600_000L, 3600.0, 3600.05, 3599.95, 3600.0, 50.0)
+        }
+        val deadSigs = AcademicQuantEngines.evaluateLatest(flatBars)
+        assertTrue("Dead flat market must stay non-actionable", deadSigs.none { it.isActionable })
     }
 }

@@ -127,15 +127,17 @@ object RelValSpreadEngine {
             }
         }
 
-        // 4. Spot-vs-Futures Basis Calibration Stretch (valid only when GC=F basis active & clean)
-        val hasBasis = !basisAnomalySkipped && abs(basisOffsetUsd) >= 0.5 && abs(basisOffsetUsd) <= 120.0
+        // 4. Spot-vs-Futures Basis Calibration Stretch (price-relative % so it scales across $2000–$5000+ gold)
+        val basisPct = if (entry.isFinite() && entry > 0.0) (basisOffsetUsd / entry) * 100.0 else 0.0
+        val hasBasis = !basisAnomalySkipped && abs(basisOffsetUsd) >= 0.5 && abs(basisPct) <= 4.5
         val (basisVote, basisReadout) = if (hasBasis && xauRecentPct != null) {
             onlineInputs++
-            // Healthy XAU contango is typically -$25..-$5 (futures above spot => spot-futures offset negative)
-            // When Spot surges closer/above futures with positive price drift => real spot demand!
+            // Futures normally trade slightly above spot (negative spot-futures offset) proportional to rates × price.
+            // Spot approaching/exceeding futures with positive drift signals strong physical spot demand;
+            // abnormally deep contango (>1.80% below futures) with falling price flags weak spot bid.
             when {
-                basisOffsetUsd >= -4.0 && xauRecentPct >= 0.10 -> 1 to String.format(Locale.US, "Spot kuat (%+.1f USD)", basisOffsetUsd)
-                basisOffsetUsd <= -45.0 && xauRecentPct <= -0.10 -> -1 to String.format(Locale.US, "Contango berat (%+.1f)", basisOffsetUsd)
+                basisPct >= -0.15 && xauRecentPct >= 0.10 -> 1 to String.format(Locale.US, "Spot kuat (%+.1f USD)", basisOffsetUsd)
+                basisPct <= -1.80 && xauRecentPct <= -0.10 -> -1 to String.format(Locale.US, "Contango berat (%+.2f%%)", basisPct)
                 else -> 0 to String.format(Locale.US, "Basis normal (%+.1f)", basisOffsetUsd)
             }
         } else {

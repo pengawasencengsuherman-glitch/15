@@ -393,6 +393,13 @@ object ApexQuantEngine {
 
     private fun computeClvOrderflow(candles: List<Candle>): Double {
         if (candles.isEmpty()) return 0.0
+        var allHaveVolume = true
+        for (c in candles) {
+            if (c.volume <= 0.0) {
+                allHaveVolume = false
+                break
+            }
+        }
         var weightedSum = 0.0
         var volSum = 0.0
         for (c in candles) {
@@ -400,7 +407,7 @@ object ApexQuantEngine {
             val clv = if (range > 1e-6) {
                 ((c.close - c.low) - (c.high - c.close)) / range
             } else 0.0
-            val w = max(c.volume, 1.0)
+            val w = if (allHaveVolume) c.volume else max(range, 0.25)
             weightedSum += clv * w
             volSum += w
         }

@@ -415,9 +415,17 @@ object BacktestEngine {
             val apex = ApexQuantEngine.evaluate(m15CloseMs, quote, m15Slice, h1Slice, extraCostPerOz)
             val strat = StratStructEngine.evaluate(m15CloseMs, quote, m15Slice, h1Slice, extraCostPerOz)
             val pulse = PulseVolEngine.evaluate(m15CloseMs, quote, m15Slice, h1Slice, extraCostPerOz)
-            val spectra = SpectraQuantEngine.evaluate(m15CloseMs, quote, m15Slice, h1Slice, extraCostPerOzUsd = extraCostPerOz)
+            val backtestLevels = Indicators.computeKeyPriceLevels(m15Slice)
+            val spectra = SpectraQuantEngine.evaluate(m15CloseMs, quote, m15Slice, h1Slice, keyLevels = backtestLevels, extraCostPerOzUsd = extraCostPerOz)
             val vortex = VortexMicroEngine.evaluate(m15CloseMs, quote, m15Slice, extraCostPerOz)
-            val chrono = ChronoFixEngine.evaluate(m15CloseMs, quote, m15Slice, extraCostPerOzUsd = extraCostPerOz)
+            val chrono = ChronoFixEngine.evaluate(
+                nowMs = m15CloseMs,
+                quote = quote,
+                candlesM15 = m15Slice,
+                asianHigh = backtestLevels?.asianHigh ?: 0.0,
+                asianLow = backtestLevels?.asianLow ?: 0.0,
+                extraCostPerOzUsd = extraCostPerOz
+            )
             val entropy = EntropyKalmanEngine.evaluate(m15CloseMs, quote, m15Slice, extraCostPerOzUsd = extraCostPerOz)
 
             fun passesSlFloor(entry: Double, sl: Double): Boolean {

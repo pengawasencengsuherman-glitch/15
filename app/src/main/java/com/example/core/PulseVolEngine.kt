@@ -357,8 +357,8 @@ object PulseVolEngine {
         val deadband = max(longAtr * 0.15, 0.30)
 
         val vote = when {
-            expRatio >= 0.90 && netMove > deadband -> 1
-            expRatio >= 0.90 && netMove < -deadband -> -1
+            expRatio >= 1.00 && netMove > deadband -> 1
+            expRatio >= 1.00 && netMove < -deadband -> -1
             else -> 0
         }
         val state = when {

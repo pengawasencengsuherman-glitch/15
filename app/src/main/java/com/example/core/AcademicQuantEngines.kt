@@ -112,6 +112,8 @@ object AcademicQuantEngines {
     const val DEFAULT_TP2_RR = 3.2
     const val DEFAULT_TRAIL_ATR_MULT = 2.8
     const val MIN_RISK_USD = 2.0
+    private const val MIN_ATR_USD = 0.25
+    private const val MIN_ATR_PCT = 0.00035
     private const val EULER_MASCHERONI = 0.5772156649015329
 
     val ALL_NAMES: List<String> = listOf(
@@ -173,15 +175,19 @@ object AcademicQuantEngines {
         val cache = IndicatorCache(sorted)
         val idx = sorted.lastIndex
         val bar = sorted[idx]
-        val risk = max(cache.atr14[idx] * DEFAULT_SL_ATR_MULT, MIN_RISK_USD)
+        val rawAtr = cache.atr14[idx]
+        val isAlive = rawAtr.isFinite() && bar.close.isFinite() && bar.close > 0.0 &&
+            rawAtr > MIN_ATR_USD && (rawAtr / bar.close) >= MIN_ATR_PCT
+        val risk = max(rawAtr * DEFAULT_SL_ATR_MULT, MIN_RISK_USD)
         val totalCost = max(0.10, spreadUsd + slippageUsd + commissionPerOzUsd)
-        val netRr = max(0.0, (DEFAULT_TP1_RR * risk - totalCost) / risk)
+        val netRr = max(0.0, (DEFAULT_TP1_RR * risk - totalCost) / max(risk + totalCost, 0.1))
 
         return ALL_NAMES.map { name ->
-            val (dirInt, readout) = evaluateAt(name, cache, idx)
+            val (rawDirInt, readout) = evaluateAt(name, cache, idx)
             val dir = when {
-                dirInt > 0 -> ApexDirection.BUY
-                dirInt < 0 -> ApexDirection.SELL
+                !isAlive -> ApexDirection.NEUTRAL
+                rawDirInt > 0 -> ApexDirection.BUY
+                rawDirInt < 0 -> ApexDirection.SELL
                 else -> ApexDirection.NEUTRAL
             }
             val sl = when (dir) {
@@ -210,8 +216,8 @@ object AcademicQuantEngines {
                 tp2Price = tp2,
                 riskUsd = risk,
                 netRr = if (dir != ApexDirection.NEUTRAL) netRr else 0.0,
-                readout = readout,
-                isActionable = dir != ApexDirection.NEUTRAL && netRr >= 1.0
+                readout = if (!isAlive) "Volatilitas terlalu sepi" else readout,
+                isActionable = isAlive && dir != ApexDirection.NEUTRAL && netRr >= 1.0
             )
         }
     }

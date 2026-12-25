@@ -235,10 +235,8 @@ object ChronoFixEngine {
         return if (found >= 4 && hi > lo) {
             hi to lo
         } else {
-            val base = window.take((window.size / 2).coerceAtLeast(8))
-            val bHi = base.maxOf { it.high }
-            val bLo = base.minOf { it.low }
-            bHi to bLo
+            // Honest neutral: never label arbitrary NY/London bars as Asian Range.
+            0.0 to 0.0
         }
     }
 
